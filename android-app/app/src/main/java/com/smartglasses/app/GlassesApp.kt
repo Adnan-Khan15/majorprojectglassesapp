@@ -6,6 +6,7 @@ import com.smartglasses.app.ai.ModelStore
 import com.smartglasses.app.ai.PrefsVerifiedCache
 import com.smartglasses.app.ai.SceneDescriber
 import com.smartglasses.app.assistant.AssistantSession
+import com.smartglasses.app.assistant.ProximityMonitor
 import com.smartglasses.app.assistant.StateAnnouncer
 import com.smartglasses.app.history.HistoryStore
 import kotlinx.coroutines.launch
@@ -47,6 +48,8 @@ class GlassesApp : Application() {
     val androidStt by lazy { AndroidOnDeviceStt(this) }
     val session by lazy { AssistantSession(appScope, link, describer, speech, latencyLog, settings, androidStt) }
     val history by lazy { HistoryStore(java.io.File(filesDir, "history"), appScope) }
+    /** Proximity beeper: mirrors the glasses' state, critical alerts (card, vibration, TalkBack, prompt). */
+    val proximity by lazy { ProximityMonitor(this, appScope, link, session, speech, settings, history) }
     private val announcer by lazy { StateAnnouncer(appScope, link, describer, speech, settings) }
     /** Hold-to-talk audio and Diagnostics mic tests from the glasses' microphone. */
     val glassesMic by lazy { GlassesMicReceiver(link, appScope, session::glassesQuestionStarted, session::glassesQuestionAudio) }
@@ -65,6 +68,13 @@ class GlassesApp : Application() {
             if (caps.ceiling != settings.glassesCeiling.value) {
                 link.sendCommand(Frames.cmdSetParam(Frames.PARAM_CEILING, settings.glassesCeiling.value))
             }
+            if (caps.hasProximity) {
+                // Thresholds only. Never the on/off state: the glasses own it (off at boot), so a
+                // reconnect can't switch the beeper back on behind the wearer's back.
+                link.sendCommand(Frames.cmdSetParam(Frames.PARAM_TAP_GAP_MS, settings.tapGapMs.value))
+                settings.proxConfig().takeIf { it.problem() == null }?.let { link.sendCommand(Frames.cmdProxConfig(it)) }
+                link.sendCommand(Frames.cmdProximityQuery())
+            }
         }
         tts  // start the TTS engine now, not on the first capture
         session.start()
@@ -72,6 +82,7 @@ class GlassesApp : Application() {
         history.load()
         appScope.launch { session.completed.collect { history.add(it) } }
         announcer.start()
+        proximity.start()
     }
 }
 

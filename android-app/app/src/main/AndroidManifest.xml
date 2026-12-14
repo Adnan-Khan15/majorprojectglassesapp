@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Only for "Ask with phone mic" and the STT spike recordings; the glasses have their own mic. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Critical proximity alerts vibrate the phone (normal permission, no prompt). -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
 

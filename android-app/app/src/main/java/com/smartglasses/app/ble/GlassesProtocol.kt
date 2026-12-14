@@ -26,4 +26,6 @@ object GlassesProtocol {
     const val MAX_MTU = 517
     /** Sanity cap; a VGA JPEG is ~20-60 KB. */
     const val MAX_IMAGE_BYTES = 2L * 1024 * 1024
+    /** Firmware 0.7.0+ advertises the proximity beeper (Frames.FEAT_PROXIMITY); still protocol v2. */
+    const val FEAT_PROXIMITY = Frames.FEAT_PROXIMITY
 }

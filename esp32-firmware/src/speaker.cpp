@@ -225,6 +225,12 @@ void earcon(Earcon e) {
         case Earcon::Thinking:  tone(520, 70); tone(0, 60); tone(520, 70); break;
         case Earcon::Error:     tone(330, 250); break;
         case Earcon::Ready:     tone(880, 80); break;
+        case Earcon::ProxOn:    tone(660, 70); tone(880, 70); tone(1175, 110); break;   // rising three
+        case Earcon::ProxOff:   tone(1175, 70); tone(880, 70); tone(660, 110); break;   // falling three
+        case Earcon::ProxAlert:  // two-tone siren, ~0.75 s: unlike any beep or earcon
+            for (int i = 0; i < 3; i++) { tone(1760, 120); tone(1175, 120); }
+            break;
+        case Earcon::SensorFault: tone(400, 150); tone(0, 80); tone(300, 300); break;  // low, falling
     }
 }
 

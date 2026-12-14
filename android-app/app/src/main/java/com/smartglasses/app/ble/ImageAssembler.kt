@@ -5,7 +5,8 @@ import java.util.zip.CRC32
 /** Progress of one capture arriving from the glasses. */
 sealed interface CaptureEvent {
     /** [v1Tof] is set only by v1 firmware, which put the distance in the header. */
-    data class Started(val totalBytes: Int, val imageId: Int?, val question: Boolean, val v1Tof: TofReading?, val resend: Boolean = false) : CaptureEvent
+    data class Started(val totalBytes: Int, val imageId: Int?, val question: Boolean, val v1Tof: TofReading?, val resend: Boolean = false,
+                       val proximity: Boolean = false) : CaptureEvent
     data class Progress(val receivedBytes: Int, val totalBytes: Int) : CaptureEvent
     data class Completed(
         val jpeg: ByteArray,
@@ -14,6 +15,8 @@ sealed interface CaptureEvent {
         val question: Boolean,
         val v1Tof: TofReading?,
         val retriedSmallFrame: Boolean,
+        /** SHOW photo for a critical proximity prompt (IMG_FLAG_PROXIMITY). */
+        val proximity: Boolean = false,
     ) : CaptureEvent
     /** [resendable]: the glasses still have this photo and a resend may fix it (bad checksum or a lost fast-mode chunk). */
     data class Failed(val reason: String, val imageId: Int? = null, val resendable: Boolean = false) : CaptureEvent
@@ -50,7 +53,7 @@ class ImageAssembler(private val now: () -> Long) {
         startedAt = now()
         val v1Tof = if (h.version == 1) TofReading.fromV1(h.v1DistanceMm) else null
         return events + CaptureEvent.Started(h.size.toInt(), h.imageId, h.flags and Frames.IMG_FLAG_QUESTION != 0, v1Tof,
-            resend = h.flags and Frames.IMG_FLAG_RESEND != 0)
+            resend = h.flags and Frames.IMG_FLAG_RESEND != 0, proximity = h.flags and Frames.IMG_FLAG_PROXIMITY != 0)
     }
 
     /** True if the current photo's chunks come as AUDIO_UP stream-5 notifications. */
@@ -100,6 +103,7 @@ class ImageAssembler(private val now: () -> Long) {
             question = h.flags and Frames.IMG_FLAG_QUESTION != 0,
             v1Tof = if (h.version == 1) TofReading.fromV1(h.v1DistanceMm) else null,
             retriedSmallFrame = h.flags and Frames.IMG_FLAG_RETRIED != 0,
+            proximity = h.flags and Frames.IMG_FLAG_PROXIMITY != 0,
         ))
     }
 

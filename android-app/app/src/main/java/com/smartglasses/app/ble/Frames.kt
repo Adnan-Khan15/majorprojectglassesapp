@@ -16,6 +16,8 @@ object Frames {
     const val IMG_FLAG_RESEND = 0x04
     /** Chunks follow as AUDIO_UP notifications on [STREAM_IMAGE] (fast mode). */
     const val IMG_FLAG_NOTIFY = 0x08
+    /** SHOW photo answering a critical proximity prompt (described like a tap). */
+    const val IMG_FLAG_PROXIMITY = 0x10
 
     const val AUDIO_HDR_LEN = 8
     const val AUDIO_FLAG_START = 0x01
@@ -32,6 +34,7 @@ object Frames {
     const val MODE_TAP = 0
     const val MODE_QUESTION = 1
     const val MODE_PHONE = 2
+    const val MODE_PROXIMITY = 3
 
     // TOF flags (tof_filter.h)
     const val TOF_FLAG_VALID = 1
@@ -55,6 +58,23 @@ object Frames {
     const val CMD_TOF_READ = 0x0D
     const val CMD_EARCON = 0x0E
     const val CMD_MIC_TEST = 0x0F
+    /** u8: 0 off, 1 on, 2 query; answered with EVT_PROX_STATE. */
+    const val CMD_PROXIMITY = 0x10
+    /** [ProxConfig] (PROX_CONFIG_LEN bytes), applied all at once or rejected with ERR_BAD_VALUE. */
+    const val CMD_PROX_CONFIG = 0x11
+    const val PROX_QUERY = 2
+
+    const val PROX_SRC_BOOT = 0
+    const val PROX_SRC_TRIPLE_TAP = 1
+    const val PROX_SRC_PHONE = 2
+    const val PROX_SRC_CONSOLE = 3
+    const val PROX_ALERT_PROMPT = 0
+    const val PROX_ALERT_SHOW = 1
+    const val PROX_ALERT_IGNORED = 2
+    const val PROX_ALERT_TIMEOUT = 3
+    const val PROX_ALERT_CANCELLED = 4
+    const val PROX_FAR_MM = 8190
+    const val ERR_BAD_VALUE = 7
 
     const val PARAM_HOLD_MS = 1
     const val PARAM_TOF_SAMPLES = 2
@@ -62,8 +82,11 @@ object Frames {
     const val PARAM_CEILING = 4
     const val PARAM_DATA_LEN = 5
     const val PARAM_IMAGE_MODE = 6
+    const val PARAM_TAP_GAP_MS = 7
 
     const val CAPS_LEN = 25
+    const val PROX_CONFIG_LEN = 16
+    const val FEAT_PROXIMITY = 0x100
 
     private fun le(size: Int): ByteBuffer = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
     private fun le(b: ByteArray): ByteBuffer = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN)
@@ -144,6 +167,8 @@ object Frames {
         val audioRate: Int, val samplesPerFrame: Int, val codec: Int, val tofType: Int,
         val resetReason: Int, val volume: Int, val ceiling: Int, val holdMs: Int,
         val ringFrames: Int, val prebufferFrames: Int, val tofSamples: Int,
+        /** Byte 24 (reserved before firmware 0.7.0). Only meaningful with [hasProximity]. */
+        val proximityOn: Boolean = false,
     ) {
         val hasCamera get() = features and 0x01 != 0
         val hasTof get() = features and 0x02 != 0
@@ -152,6 +177,8 @@ object Frames {
         val hasImageNotify get() = features and 0x20 != 0
         val hasSpeechStream get() = features and 0x40 != 0
         val hasHoldToTalk get() = features and 0x80 != 0
+        /** Firmware 0.7.0+: proximity beeper (CMD_PROXIMITY, EVT_PROX_*). Older firmware: hide the controls. */
+        val hasProximity get() = features and FEAT_PROXIMITY != 0
         val brownoutReset get() = resetReason == 9
     }
 
@@ -168,6 +195,7 @@ object Frames {
             ceiling = bb.get().toInt() and 0xFF, holdMs = bb.short.toInt() and 0xFFFF,
             ringFrames = bb.short.toInt() and 0xFFFF, prebufferFrames = bb.short.toInt() and 0xFFFF,
             tofSamples = bb.get().toInt() and 0xFF,
+            proximityOn = (bb.get().toInt() and 0xFF) == 1,
         )
     }
 
@@ -200,6 +228,10 @@ object Frames {
                 0x0F -> GlassesEvent.ThroughputResult(ms, u8() == 1, u32(), u16(), u16(), u32(), if (has(2)) u16() else 0)
                 0x10 -> GlassesEvent.MicLevel(ms, bb.short / 100f, bb.short / 100f)
                 0x11 -> GlassesEvent.ImageAborted(ms, u16(), u8())
+                0x12 -> GlassesEvent.ProxState(ms, u8() == 1, u8())
+                0x13 -> GlassesEvent.ProxAlert(ms, u8(), u16())
+                0x14 -> GlassesEvent.TofFault(ms, u8() == 1, u16(), u16())
+                0x15 -> GlassesEvent.ProxZone(ms, u8(), u16(), bb.short.toInt())
                 else -> GlassesEvent.Unknown(ms, type)
             }
         } catch (e: java.nio.BufferUnderflowException) {
@@ -215,6 +247,41 @@ object Frames {
     fun cmdU32(op: Int, v: Long) = le(5).put(op.toByte()).putInt(v.toInt()).array()
     fun cmdTone(hz: Int, ms: Int) = le(5).put(CMD_PLAY_TONE.toByte()).putShort(hz.toShort()).putShort(ms.toShort()).array()
     fun cmdSetParam(param: Int, value: Int) = le(4).put(CMD_SET_PARAM.toByte()).put(param.toByte()).putShort(value.toShort()).array()
+
+    // ---------------- proximity mode ----------------
+
+    /** Twin of prox_wire_t (glasses_frames.h) + the validity rules of prox_config_valid (proximity.c). */
+    data class ProxConfig(
+        val slowMm: Int = 1200, val mediumMm: Int = 700, val fastMm: Int = 400, val criticalMm: Int = 250,
+        val hystMm: Int = 50, val debounceN: Int = 3, val cooldownS: Int = 10,
+        /** Closing faster than this raises SLOW / MEDIUM one zone (never into CRITICAL); 0 = off. */
+        val approachMmS: Int = 1500, val decisionS: Int = 5, val budgetMs: Int = 33,
+    ) {
+        /** Null if the glasses would accept it, otherwise why not (shown in Settings). */
+        fun problem(): String? = when {
+            hystMm !in 0..200 -> "Hysteresis must be 0-200 mm."
+            criticalMm < 50 || slowMm > 2000 -> "Zones must lie between 50 mm and 2 m."
+            slowMm <= mediumMm + hystMm || mediumMm <= fastMm + hystMm || fastMm <= criticalMm + hystMm ->
+                "Each zone must start more than the hysteresis ($hystMm mm) closer than the one before."
+            debounceN !in 1..10 -> "Readings before an alert must be 1-10."
+            cooldownS !in 1..60 -> "Cooldown must be 1-60 s."
+            approachMmS != 0 && approachMmS !in 300..5000 -> "Approach speed must be 300-5000 mm/s, or 0 (off)."
+            decisionS !in 2..30 -> "Decision window must be 2-30 s."
+            budgetMs !in 20..100 -> "Ranging budget must be 20-100 ms."
+            else -> null
+        }
+    }
+
+    fun cmdProximity(on: Boolean) = cmdU8(CMD_PROXIMITY, if (on) 1 else 0)
+    fun cmdProximityQuery() = cmdU8(CMD_PROXIMITY, PROX_QUERY)
+
+    fun cmdProxConfig(c: ProxConfig): ByteArray = le(1 + PROX_CONFIG_LEN).apply {
+        put(CMD_PROX_CONFIG.toByte())
+        putShort(c.slowMm.toShort()); putShort(c.mediumMm.toShort()); putShort(c.fastMm.toShort())
+        putShort(c.criticalMm.toShort()); putShort(c.hystMm.toShort())
+        put(c.debounceN.toByte()); put(c.cooldownS.toByte()); putShort(c.approachMmS.toShort())
+        put(c.decisionS.toByte()); put(c.budgetMs.toByte())
+    }.array()
 }
 
 /** Capture-time distance reading as sent by the glasses (median of N samples). */
@@ -258,5 +325,13 @@ sealed interface GlassesEvent {
                                 val missing: Int, val durationMs: Long, val retries: Int) : GlassesEvent
     data class MicLevel(override val boardMs: Long, val rmsDbfs: Float, val peakDbfs: Float) : GlassesEvent
     data class ImageAborted(override val boardMs: Long, val imageId: Int, val reason: Int) : GlassesEvent
+    /** Proximity mode on/off; [source] = Frames.PROX_SRC_* (boot, triple tap, phone, console). */
+    data class ProxState(override val boardMs: Long, val on: Boolean, val source: Int) : GlassesEvent
+    /** Critical prompt: [phase] = Frames.PROX_ALERT_* (0 prompt raised, 1 show, 2 ignored, 3 timed out, 4 cancelled). */
+    data class ProxAlert(override val boardMs: Long, val phase: Int, val distanceMm: Int) : GlassesEvent
+    /** ToF sensor fault (true) or recovery (false) while ranging. */
+    data class TofFault(override val boardMs: Long, val fault: Boolean, val failures: Int, val reinits: Int) : GlassesEvent
+    /** Beep zone changed: 0 clear .. 4 critical; [distanceMm] 8190 = no target; [closingMmS] > 0 = getting closer. */
+    data class ProxZone(override val boardMs: Long, val zone: Int, val distanceMm: Int, val closingMmS: Int) : GlassesEvent
     data class Unknown(override val boardMs: Long, val type: Int) : GlassesEvent
 }

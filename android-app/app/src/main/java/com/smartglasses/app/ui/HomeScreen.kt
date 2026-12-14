@@ -106,6 +106,7 @@ fun HomeScreen(onOpenSettings: () -> Unit, vm: AssistantViewModel = viewModel())
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Text("Glasses", style = MaterialTheme.typography.headlineMedium)
+        CriticalAlertCard()
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             StatusChip(Icons.Outlined.Bluetooth, "Glasses", glassesValue,
                 if (connected) Health.OK else if (link is LinkState.Reconnecting || link == LinkState.BluetoothOff) Health.BAD else Health.BUSY
@@ -118,6 +119,7 @@ fun HomeScreen(onOpenSettings: () -> Unit, vm: AssistantViewModel = viewModel())
             ) { detail = Detail.SPEECH }
         }
 
+        ProximityQuickToggle()
         BigAction("Describe what's ahead", Icons.Outlined.CameraAlt, enabled = connected) { app.session.describeNow() }
         PhoneMicButton(enabled = model is ModelState.Ready)
         OutlinedButton(
@@ -180,7 +182,7 @@ private fun ResultCard(run: AssistantRun, onRetry: () -> Unit, onReplay: () -> U
     val app = LocalContext.current.glassesApp
     Section("Latest result", Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
         when (run) {
-            AssistantRun.Idle -> Text("Tap the glasses button to hear what's ahead. Hold it to ask a question.",
+            AssistantRun.Idle -> Text("Tap the glasses button to hear what's ahead. Hold it to ask a question. Triple-tap for the proximity beeper.",
                 style = MaterialTheme.typography.bodyLarge)
             is AssistantRun.Listening -> Column {
                 Text("Listening… release to ask", style = MaterialTheme.typography.titleMedium, color = StatusColors.busy)

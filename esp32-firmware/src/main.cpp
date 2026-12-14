@@ -2,8 +2,9 @@
 // which describes it and answers. Protocol: include/glasses_protocol.h and
 // lib/glasses_core/src/glasses_frames.h. Pins: include/pins.h.
 // Modules: camera, tof, speaker (I2S1), mic (I2S0 PDM), link (BLE), console
-// (serial test commands), settings (NVS), throughput (BLE spike).
+// (serial test commands), settings (NVS), throughput (BLE spike), prox_mode (proximity beeper).
 #include <Arduino.h>
+#include "button_seq.h"
 #include "camera.h"
 #include "console.h"
 #include "glasses_frames.h"
@@ -12,6 +13,7 @@
 #include "ble_link.h"
 #include "mic.h"
 #include "pins.h"
+#include "prox_mode.h"
 #include "settings.h"
 #include "speaker.h"
 #include "throughput.h"
@@ -21,6 +23,7 @@ static constexpr uint32_t DEBOUNCE_MS = 40;
 static constexpr uint32_t TOF_WAIT_MS = 4000;  // after the image; N x 200 ms budget fits easily
 
 static uint32_t pressedAtMs = 0;
+static uint8_t lastImageFlags = 0;  // so a resend keeps the question / proximity meaning
 // Set by the phone after connecting (PARAM_IMAGE_MODE); old apps never set it, so photos stay on indications.
 static volatile bool imageViaNotify = false;
 
@@ -32,7 +35,8 @@ static void sendCaps() {
     c.protocol = PROTOCOL_VERSION;
     c.fw_major = FW_MAJOR; c.fw_minor = FW_MINOR; c.fw_patch = FW_PATCH;
     c.features = (camera::ok() ? FEAT_CAMERA : 0) | (tof::ok() ? FEAT_TOF : 0) | (speaker::ok() ? FEAT_SPEAKER : 0) |
-                 (mic::ok() ? FEAT_MIC : 0) | (psramFound() ? FEAT_PSRAM : 0) | FEAT_IMG_NOTIFY | (speaker::ok() ? FEAT_SPEECH_STREAM : 0) | (mic::ok() ? FEAT_HOLD_TO_TALK : 0);
+                 (mic::ok() ? FEAT_MIC : 0) | (psramFound() ? FEAT_PSRAM : 0) | FEAT_IMG_NOTIFY | (speaker::ok() ? FEAT_SPEECH_STREAM : 0) | (mic::ok() ? FEAT_HOLD_TO_TALK : 0) |
+                 FEAT_PROXIMITY;
     c.audio_rate = speaker::SAMPLE_RATE;
     c.samples_per_frame = mic::BLOCK_SAMPLES;
     c.codec = AUDIO_CODEC_ADPCM;
@@ -44,6 +48,7 @@ static void sendCaps() {
     c.ring_frames = speaker::RING_FRAMES;          // phone's initial credit window
     c.prebuffer_frames = speaker::PREBUFFER_FRAMES;
     c.tof_samples = s.tofSamples;
+    c.prox_on = prox::on();
     uint8_t b[CAPS_LEN];
     caps_pack(&c, b);
     ble::sendEvent(EVT_CAPS, b, sizeof b);
@@ -76,6 +81,7 @@ static void captureAndSend(uint8_t mode) {
     digitalWrite(PIN_LED, LED_ON);
     if (!ble::imagesReady()) {
         Serial.printf("[CAP] not sent: phone not connected/subscribed (connected=%d)\n", ble::connected());
+        if (mode == MODE_PROXIMITY) speaker::earcon(speaker::Earcon::Error);  // SHOW needs the phone
         digitalWrite(PIN_LED, LED_OFF);
         return;
     }
@@ -95,7 +101,9 @@ static void captureAndSend(uint8_t mode) {
     p[10] = mode;
     ble::sendEvent(EVT_PHOTO_CAPTURED, p, sizeof p);
 
-    uint8_t flags = (mode == MODE_QUESTION ? IMG_FLAG_QUESTION : 0) | (shot.firstLen ? IMG_FLAG_RETRIED : 0);
+    uint8_t flags = (mode == MODE_QUESTION ? IMG_FLAG_QUESTION : 0) | (shot.firstLen ? IMG_FLAG_RETRIED : 0) |
+                    (mode == MODE_PROXIMITY ? IMG_FLAG_PROXIMITY : 0);
+    lastImageFlags = flags;
     bool ok = ble::sendImage(shot, flags, imageViaNotify);
 
     tof_result_t r;
@@ -112,7 +120,8 @@ static void resendLast(uint16_t imageId) {
     if (!s.jpeg || s.id != imageId) { sendError(ERR_CAMERA, "image no longer available"); return; }
     Serial.printf("[CAP] resending image %u\n", imageId);
     // Resends always use ACKed indications: slower but no gaps possible.
-    if (!ble::sendImage(s, IMG_FLAG_RESEND, false) && ble::connected()) ble::reset();
+    uint8_t keep = lastImageFlags & (IMG_FLAG_QUESTION | IMG_FLAG_PROXIMITY);
+    if (!ble::sendImage(s, IMG_FLAG_RESEND | keep, false) && ble::connected()) ble::reset();
 }
 
 // ============================ Mic audio streaming (questions, mic test) ============================
@@ -166,15 +175,20 @@ static void stopMicStream(uint8_t reason) {
                   micStream.stream, micStream.sent, micStream.failed, micStream.retries, reason);
 }
 
-// ============================ Button: tap vs hold-to-talk ============================
-//   tap  (released before hold_ms): photo + ToF -> describe            (MODE_TAP)
-//   hold (>= hold_ms): "listening" earcon, mic streams while held (max 10 s);
-//         on release: photo + ToF at release, "thinking" earcon         (MODE_QUESTION)
+// ============================ Button gestures ============================
+//   tap        (1 press, decided tap_gap_ms after release): photo + ToF -> describe     (MODE_TAP)
+//              during a shown critical prompt: SHOW, the same capture                (MODE_PROXIMITY)
+//   double tap only during a shown critical prompt: IGNORE
+//   triple tap proximity mode on/off, always (cancels a prompt; decided at the 3rd release)
+//   hold       (>= hold_ms): "listening" earcon, mic streams while held (max 10 s);
+//              on release: photo + ToF at release, "thinking" earcon                 (MODE_QUESTION)
+//              cancels a critical prompt first
 //   press while speaking: speech stops at once (barge-in), then as above.
 
-enum class BtnState { Idle, Pressed, Recording };
+enum class BtnState { Idle, Recording };
 static BtnState btnState = BtnState::Idle;
 static uint32_t recordStartMs = 0;
+static btn_seq_t btnSeq;
 
 static void sendButtonUp(uint32_t heldMs) {
     uint8_t p[2];
@@ -185,12 +199,12 @@ static void sendButtonUp(uint32_t heldMs) {
 static void onPress() {
     pressedAtMs = millis();
     if (speaker::busy()) {
-        Serial.println("[BTN] press during speech: barge-in, stopping playback");
+        // Speech: barge-in. Otherwise only a beep or earcon is cut short.
+        if (speaker::speaking()) Serial.println("[BTN] press during speech: barge-in, stopping playback");
         speaker::stop();
     }
     Serial.printf("\n[BTN] down at %lu ms\n", (unsigned long)pressedAtMs);
     ble::sendEvent(EVT_BUTTON_DOWN);
-    btnState = BtnState::Pressed;
 }
 
 static void beginQuestion() {
@@ -216,7 +230,7 @@ static void endQuestion(uint8_t reason) {
     captureAndSend(MODE_QUESTION);  // photo at release: the camera points where the wearer now faces
 }
 
-/** Debounced level + edges. */
+/** Debounced level. */
 static bool buttonDown() {
     static bool stable = LOW, lastRead = LOW;
     static uint32_t changedAt = 0;
@@ -226,46 +240,76 @@ static bool buttonDown() {
     return stable == HIGH;
 }
 
-static void pollButton() {
-    bool down = buttonDown();
-    uint32_t now = millis();
-    switch (btnState) {
-        case BtnState::Idle:
-            if (down) onPress();
-            break;
-        case BtnState::Pressed:
-            if (!down) {
-                sendButtonUp(now - pressedAtMs);
-                btnState = BtnState::Idle;
-                Serial.printf("[BTN] tap (%lu ms)\n", (unsigned long)(now - pressedAtMs));
+/** Acts on one gesture (from the button, or simulated on the console). waitMs = multi-tap wait before a tap. */
+static void onGesture(uint8_t a, uint32_t waitMs) {
+    switch (a) {
+        case BTN_TAP:
+            if (prox::promptShown()) {
+                Serial.println("[BTN] tap during the critical prompt: SHOW");
+                prox::resolve(PROX_CHOICE_SHOW);
+                captureAndSend(MODE_PROXIMITY);
+            } else {
+                Serial.printf("[BTN] tap: describe (decided %lu ms after release: multi-tap window)\n", (unsigned long)waitMs);
                 captureAndSend(MODE_TAP);
-            } else if (now - pressedAtMs >= settings::get().holdMs) {
-                beginQuestion();
             }
             break;
-        case BtnState::Recording:
-            if (!down) endQuestion(0);
-            else if (now - recordStartMs >= MAX_QUESTION_MS) {
-                Serial.println("[BTN] question hit the 10 s cap");
-                endQuestion(1);
-                while (buttonDown()) delay(5);  // ignore the rest of this hold
+        case BTN_DOUBLE:
+            if (prox::promptShown()) {
+                Serial.println("[BTN] double tap during the critical prompt: IGNORE");
+                prox::resolve(PROX_CHOICE_IGNORE);
+            } else {
+                Serial.println("[BTN] double tap: nothing to ignore (only used during a critical prompt)");
             }
+            break;
+        case BTN_TRIPLE:
+            Serial.println("[BTN] triple tap: proximity mode toggle");
+            if (prox::promptActive()) prox::resolve(PROX_CHOICE_CANCEL);
+            prox::setOn(!prox::on(), PROX_SRC_TRIPLE_TAP);
+            break;
+        case BTN_HOLD:
+            if (prox::promptActive()) {
+                Serial.println("[BTN] hold during the critical prompt: cancelled, starting the question");
+                prox::resolve(PROX_CHOICE_CANCEL);
+            }
+            beginQuestion();
+            break;
+        case BTN_HOLD_RELEASE:
+            if (btnState == BtnState::Recording) endQuestion(0);
             break;
     }
 }
 
-/** Serial 'p': a tap without the button. */
+static void pollButton() {
+    const Settings& s = settings::get();
+    uint32_t now = millis();
+    btn_event_t e = btn_seq_update(&btnSeq, buttonDown(), now, s.holdMs, s.tapGapMs);
+    if (e.pressed) onPress();
+    if (e.released && e.action != BTN_HOLD_RELEASE) sendButtonUp(e.held_ms);
+    if (e.action != BTN_NONE) onGesture(e.action, e.wait_ms);
+    if (btnState == BtnState::Recording && now - recordStartMs >= MAX_QUESTION_MS) {
+        Serial.println("[BTN] question hit the 10 s cap");
+        endQuestion(1);  // the later release is ignored (no longer recording)
+    }
+}
+
+/** Serial 'p': a tap without the button (describes at once, no multi-tap wait). */
 static void tap() {
     onPress();
     sendButtonUp(0);
-    btnState = BtnState::Idle;
     captureAndSend(MODE_TAP);
+}
+
+/** Serial `tap` / `tt` / `ttt`: a gesture as if from the button (goes through the prompt logic). */
+static void simulateGesture(uint8_t a) {
+    onPress();
+    sendButtonUp(0);
+    onGesture(a, 0);
 }
 
 /** Serial 'h': a 2 s hold-to-talk without the button. */
 static void simulateHold() {
     onPress();
-    beginQuestion();
+    onGesture(BTN_HOLD, 0);
     if (btnState != BtnState::Recording) return;
     Serial.println("[BTN] (simulated) speak now, 2 s");
     delay(2000);
@@ -337,6 +381,7 @@ static void handleCommand(const uint8_t* c, size_t n) {
                 case PARAM_MIC_GAIN_X10: if (v >= 1 && v <= 160) s.micGainX10 = v; break;
                 case PARAM_CEILING: if (v >= 1 && v <= 100) { s.ceilingPct = v; speaker::applyVolume(); } break;
                 case PARAM_DATA_LEN: ble::setDataLength(v); break;  // experiments, not saved
+                case PARAM_TAP_GAP_MS: if (v >= 200 && v <= 800) s.tapGapMs = v; break;
                 case PARAM_IMAGE_MODE:
                     imageViaNotify = v == 1;
                     Serial.printf("[BLE] photo transfer mode: %s\n", imageViaNotify ? "notify (fast)" : "indicate");
@@ -355,6 +400,13 @@ static void handleCommand(const uint8_t* c, size_t n) {
             break;
         case CMD_MIC_TEST:
             if (n >= 2) micTest(c[1]);
+            break;
+        case CMD_PROXIMITY:
+            if (n >= 2 && c[1] <= 1) prox::setOn(c[1] == 1, PROX_SRC_PHONE);
+            else prox::sendState();
+            break;
+        case CMD_PROX_CONFIG:
+            if (!prox::applyWire(c + 1, n - 1)) sendError(ERR_BAD_VALUE, "proximity settings rejected");
             break;
         case CMD_EARCON:
             if (n >= 2 && c[1] <= 3 && !mic::recording()) speaker::earcon((speaker::Earcon)c[1]);
@@ -390,13 +442,16 @@ void setup() {
     speaker::begin();
     mic::begin();
     ble::begin(onAudioDown);
-    console::begin(tap, simulateHold);
+    prox::begin();    // mode OFF: sensor idle, ranging task asleep
+    btn_seq_init(&btnSeq);
+    console::begin(tap, simulateHold, simulateGesture);
     if (speaker::ok()) speaker::earcon(speaker::Earcon::Ready);
 }
 
 void loop() {
     if (!ble::connected()) imageViaNotify = false;  // each app session opts in again
     pollButton();
+    prox::poll(btnSeq.down, btnState == BtnState::Recording || mic::recording());
     uint8_t cmd[24];
     if (size_t n = ble::pollCommand(cmd, sizeof cmd)) handleCommand(cmd, n);
     throughput::poll();

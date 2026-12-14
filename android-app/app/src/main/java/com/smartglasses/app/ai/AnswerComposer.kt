@@ -150,6 +150,22 @@ object AnswerComposer {
         }
     }
 
+    // ---- proximity mode (Phase 4) ----
+
+    /** Spoken by the phone right after the glasses play the critical alert tone. */
+    const val CRITICAL_PROMPT = "Object very close. Tap to show, double-tap to ignore."
+
+    /** Spoken when the mode is switched by a triple tap (or from the app). */
+    fun proximityToggled(on: Boolean): String = if (on) "Proximity on." else "Proximity off."
+
+    /**
+     * Alert card / TalkBack text for a critical approach. The number comes from the
+     * fast ranging reading (not the accurate capture path), so it is "about" and rounded
+     * like every other distance; beyond the reliable range it isn't stated.
+     */
+    fun criticalAlertText(distanceMm: Int, units: Units = Units.METRIC): String =
+        if (distanceMm in 1..MAX_RELIABLE_MM) "Object very close, ${formatDistance(distanceMm, units)}." else "Object very close."
+
     // ---- safety and clean-up ----
 
     private val DISTANCE_NUMBER = Regex(

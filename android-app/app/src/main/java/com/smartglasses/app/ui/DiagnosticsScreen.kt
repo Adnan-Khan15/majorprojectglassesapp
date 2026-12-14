@@ -69,6 +69,7 @@ fun DiagnosticsScreen() {
         Text("Tester tools. Each matches a test in docs/HARDWARE_TESTS.md.", style = MaterialTheme.typography.bodyMedium)
         GlassesTools()
         TofTools()
+        ProximityDiagnostics()
         MicTools()
         LinkTools()
         LatencyTools()

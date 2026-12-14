@@ -69,3 +69,28 @@ The ToF cone covers only a small patch in the middle of the camera's view. To si
 | Right | | |
 | Up | | |
 | Down | | |
+
+## Proximity mode (firmware 0.7.0): what the beeper can and can't do
+
+The beeper uses the same VL53L0X, ranging continuously with a **33 ms** timing budget (about 30 readings a second) instead of the 200 ms budget used for a tap's distance. A shorter budget means noisier readings; the beeper smooths them (median of 3) and uses 50 mm of hysteresis between zones. Whether that is enough is what tests P.5 and P.6 in `HARDWARE_TESTS.md` measure. A tap's spoken distance still uses the accurate path (5 × 200 ms): continuous ranging is paused for it and restarted afterwards.
+
+**Honest limits** (from the datasheet and the sensor's physics; to be confirmed for our unit by the tests above, and stated in the project report):
+- **Narrow cone, straight ahead.** The VL53L0X sees roughly a **25° cone** in the direction the head faces. Anything to the side, or a thin object (pole edge, branch) that only partly fills the cone, may be missed or read as farther away.
+- **Glass and mirrors:** usually not detected (the light passes through or reflects away), so a glass door can read as "clear".
+- **Black, dark or absorbing surfaces** (dark clothing, matte black furniture): weaker returns, shorter range, more "no target" readings.
+- **Shiny surfaces at an angle** (polished floor, steel): can reflect the beam away, or give wrong distances.
+- **Bright sunlight** (outdoors): infrared background shortens the range and adds noise; expect the 1.2 m zone to fail first.
+- **Low obstacles below the head-mounted sensor** (kerbs, steps down, chairs, open drawers, low tables) are outside the cone and are **not detected**. Neither are overhangs above the cone.
+- **Range:** about 50 mm to 1.2 m in the default mode. Beyond that, or with no target, the beeper is silent ("clear"), which is **not a guarantee the path is clear**.
+
+The beeper is an aid on top of a cane or guide, not a replacement.
+
+### Proximity zone record sheet (test P.5)
+Glasses on a stand at head height; `live 30` running; move the target slowly towards the sensor and note the tape distance (front face of the VL53L0X to the target) at which the zone changes.
+
+| Target | Clear→Slow (want 1200 ± 50) | Slow→Medium (700 ± 50) | Medium→Fast (400 ± 50) | Fast→Critical (250 ± 50) | Lighting | Notes |
+|---|---|---|---|---|---|---|
+| Wall (painted) | | | | | | |
+| Person (clothing colour: ) | | | | | | |
+| Door (material: ) | | | | | | |
+| Optional: glass door / dark cloth | | | | | | |

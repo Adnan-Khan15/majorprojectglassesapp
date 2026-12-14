@@ -18,6 +18,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -125,6 +128,8 @@ fun SettingsScreen() {
                 style = MaterialTheme.typography.bodySmall)
         }
 
+        ProximitySettings(s)
+
         Section("Camera") {
             Choice("Rotate photos from the glasses", s.cameraRotation, listOf(
                 CameraRotation.NONE to "None", CameraRotation.CW_90 to "90° clockwise",
@@ -141,6 +146,45 @@ fun SettingsScreen() {
             ModelSetupCard(wifiOnly = s.downloadWifiOnly.value)
             if (ModelDownloader.AVAILABLE) Toggle("Download on Wi-Fi only", "The model is 2.59 GB", s.downloadWifiOnly)
         }
+    }
+}
+
+@Composable
+private fun ProximitySettings(s: com.smartglasses.app.settings.AppSettings) {
+    val app = LocalContext.current.glassesApp
+    val scope = rememberCoroutineScope()
+    val ui by app.proximity.ui.collectAsStateWithLifecycle()
+    var problem by remember { mutableStateOf<String?>(null) }
+    val push: (Int) -> Unit = { problem = app.proximity.pushConfig() }
+    Section("Proximity beeper") {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Proximity beeper", style = MaterialTheme.typography.bodyLarge)
+                Text(if (ui.supported) "Beeps faster as things get closer; works even when the phone is away. Always off when the glasses start. Triple-tap the button to switch it."
+                    else "Needs glasses firmware 0.7.0 or newer, connected.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = ui.on, enabled = ui.supported, onCheckedChange = { app.proximity.setOn(it) },
+                modifier = Modifier.semantics { contentDescription = "Proximity beeper" })
+        }
+        Text("Zones (closer than):", style = MaterialTheme.typography.bodyLarge)
+        IntSlider("Slow beeps", s.proxSlowMm, 600..2000, 50, " mm", push)
+        IntSlider("Medium beeps", s.proxMediumMm, 300..1500, 50, " mm", push)
+        IntSlider("Fast beeps", s.proxFastMm, 200..1000, 50, " mm", push)
+        IntSlider("Critical alert", s.proxCriticalMm, 100..600, 50, " mm", push)
+        IntSlider("Hysteresis (stops flicker at a boundary)", s.proxHystMm, 0..150, 10, " mm", push)
+        IntSlider("Readings in a row before an alert", s.proxDebounceN, 1..10, 1, "", push)
+        IntSlider("Decision window (tap / double-tap)", s.proxDecisionS, 3..15, 1, " s", push)
+        IntSlider("No new alert for at least", s.proxCooldownS, 5..60, 5, " s", push)
+        IntSlider("Fast-approach escalation above (0 = off)", s.proxApproachMmS, 0..3000, 100, " mm/s", push)
+        IntSlider("Ranging time per reading", s.proxBudgetMs, 20..100, 1, " ms", push)
+        IntSlider("Multi-tap window (a single tap waits this long)", s.tapGapMs, 250..800, 50, " ms") {
+            scope.launch { app.link.sendCommand(Frames.cmdSetParam(Frames.PARAM_TAP_GAP_MS, it)) }
+        }
+        problem?.let { Text("Not sent to the glasses: $it", color = StatusColors.bad, style = MaterialTheme.typography.bodySmall) }
+        Text("The sensor sees a narrow cone straight ahead (about 25°). Glass, black or shiny surfaces, bright sunlight and " +
+            "low obstacles below head height may not be detected. Don't rely on it alone.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

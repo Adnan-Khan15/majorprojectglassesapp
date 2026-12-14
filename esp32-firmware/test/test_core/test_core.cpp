@@ -6,6 +6,8 @@
 #include "tof_filter.h"
 #include "adpcm_golden.h"
 #include "glasses_frames.h"
+#include "proximity.h"
+#include "button_seq.h"
 
 void setUp() {}
 void tearDown() {}
@@ -102,11 +104,17 @@ static void test_audio_header_roundtrip_and_bytes() {
 
 static void test_caps_bytes() {
     caps_t c = {2, 0, 4, 0, FEAT_CAMERA | FEAT_SPEAKER | FEAT_MIC, 16000, 400, AUDIO_CODEC_ADPCM, TOF_TYPE_VL53L0X,
-                9, 60, 50, 500, 80, 16, 5};
+                9, 60, 50, 500, 80, 16, 5, 0};
     uint8_t b[CAPS_LEN];
     TEST_ASSERT_EQUAL(25, caps_pack(&c, b));
     const uint8_t want[] = {2, 0, 4, 0, 0x0D, 0, 0, 0, 0x80, 0x3E, 0x90, 0x01, 1, 1, 9, 60, 50, 0xF4, 0x01, 80, 0, 16, 0, 5, 0};
     TEST_ASSERT_EQUAL_UINT8_ARRAY(want, b, 25);
+    // Firmware 0.7.0: FEAT_PROXIMITY (0x100) and the proximity state in byte 24.
+    c.features |= FEAT_PROXIMITY;
+    c.prox_on = 1;
+    caps_pack(&c, b);
+    TEST_ASSERT_EQUAL_HEX8(0x01, b[5]);
+    TEST_ASSERT_EQUAL_UINT8(1, b[24]);
 }
 
 static void test_seq_wraparound() {
@@ -114,6 +122,295 @@ static void test_seq_wraparound() {
     TEST_ASSERT_FALSE(seq_before(20, 20));
     TEST_ASSERT_TRUE(seq_before(65530, 5));   // wrapped
     TEST_ASSERT_FALSE(seq_before(5, 65530));
+}
+
+// ============================ proximity (Phase 4) ============================
+// The same byte string is asserted in android-app FramesTest.kt.
+static void test_prox_wire_bytes() {
+    prox_wire_t w = {1200, 700, 400, 250, 50, 3, 10, 1500, 5, 33};
+    uint8_t b[PROX_CONFIG_LEN];
+    TEST_ASSERT_EQUAL(16, prox_wire_pack(&w, b));
+    const uint8_t want[] = {0xB0, 0x04, 0xBC, 0x02, 0x90, 0x01, 0xFA, 0x00, 0x32, 0x00, 3, 10, 0xDC, 0x05, 5, 33};
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(want, b, 16);
+    prox_wire_t u;
+    TEST_ASSERT_EQUAL(0, prox_wire_unpack(b, 16, &u));
+    TEST_ASSERT_EQUAL_UINT16(250, u.critical_mm);
+    TEST_ASSERT_EQUAL_UINT16(1500, u.approach_mm_s);
+    TEST_ASSERT_EQUAL(-1, prox_wire_unpack(b, 15, &u));
+}
+
+static prox_config_t cfg;
+static prox_state_t ps;
+static uint32_t clk;
+static prox_out_t last;
+
+static void prox_reset() { prox_default_config(&cfg); prox_init(&ps); clk = 1000; }
+/** n readings of mm (8190 = no target), 35 ms apart (~33 ms budget). Returns how many raised a prompt. */
+static int feed(uint16_t mm, int n, uint32_t step = 35) {
+    int prompts = 0;
+    for (int i = 0; i < n; i++) {
+        clk += step;
+        last = prox_update(&ps, &cfg, tof_classify(mm, 0), clk);
+        prompts += last.enter_critical;
+    }
+    return prompts;
+}
+
+static void test_prox_config_validity() {
+    prox_config_t c;
+    prox_default_config(&c);
+    TEST_ASSERT_TRUE(prox_config_valid(&c));
+    TEST_ASSERT_EQUAL_UINT16(1500, c.approach_mm_s);
+    c.fast_mm = 290;  // 290 - 250 = 40 < 50 mm hysteresis: bands overlap
+    TEST_ASSERT_FALSE(prox_config_valid(&c));
+    prox_default_config(&c);
+    c.medium_mm = 1300;  // not descending
+    TEST_ASSERT_FALSE(prox_config_valid(&c));
+    prox_default_config(&c);
+    c.approach_mm_s = 0;  // escalation off is allowed
+    TEST_ASSERT_TRUE(prox_config_valid(&c));
+}
+
+static void test_prox_zones_default_thresholds() {
+    prox_reset();
+    // Each step is a sudden jump (= a fast approach), so let the speed settle before checking.
+    feed(1500, 12); TEST_ASSERT_EQUAL(PROX_ZONE_CLEAR, last.zone);
+    feed(1000, 12); TEST_ASSERT_EQUAL(PROX_ZONE_SLOW, last.zone);
+    feed(500, 12);  TEST_ASSERT_EQUAL(PROX_ZONE_MEDIUM, last.zone);
+    feed(300, 12);  TEST_ASSERT_EQUAL(PROX_ZONE_FAST, last.zone);
+    feed(200, 12);  TEST_ASSERT_EQUAL(PROX_ZONE_CRITICAL, last.zone);
+}
+
+static void test_prox_hysteresis_no_flicker() {
+    prox_reset();
+    feed(690, 5);
+    TEST_ASSERT_EQUAL(PROX_ZONE_MEDIUM, last.zone);
+    feed(740, 5);  // past 700 but not past 750: stays MEDIUM
+    TEST_ASSERT_EQUAL(PROX_ZONE_MEDIUM, last.zone);
+    // Sitting on the boundary with +-15 mm noise: no zone changes at all.
+    int changes = 0;
+    for (int i = 0; i < 100; i++) { feed(i & 1 ? 715 : 685, 1); changes += last.zone_changed; }
+    TEST_ASSERT_EQUAL(0, changes);
+    feed(760, 5);
+    TEST_ASSERT_EQUAL(PROX_ZONE_SLOW, last.zone);
+}
+
+static void test_prox_median_ignores_single_spike() {
+    prox_reset();
+    feed(1000, 5);
+    feed(150, 1);  // one bad reading
+    TEST_ASSERT_EQUAL(PROX_ZONE_SLOW, last.zone);
+    TEST_ASSERT_EQUAL_UINT16(1000, last.filtered_mm);
+    feed(1000, 1);
+    TEST_ASSERT_EQUAL(0, ps.below_count);
+}
+
+static void test_prox_no_target_is_clear_not_fault() {
+    prox_reset();
+    feed(500, 5);
+    int faults = 0;
+    for (int i = 0; i < 50; i++) { feed(8190, 1); faults += last.fault; }
+    TEST_ASSERT_EQUAL(PROX_ZONE_CLEAR, last.zone);
+    TEST_ASSERT_EQUAL_UINT16(PROX_FAR_MM, last.filtered_mm);
+    TEST_ASSERT_EQUAL(0, faults);
+    TEST_ASSERT_FALSE(prox_beep_due(&ps, clk));
+}
+
+static void test_prox_critical_needs_n_consecutive_filtered() {
+    prox_reset();
+    feed(1000, 5);
+    // 200 mm readings: the median-of-3 drops below 250 at the 2nd one, so the 3rd
+    // consecutive filtered reading below the threshold is the 4th raw reading.
+    TEST_ASSERT_EQUAL(0, feed(200, 3));
+    TEST_ASSERT_EQUAL(1, feed(200, 1));
+    TEST_ASSERT_EQUAL(PROX_LATCH_PENDING, ps.latch);
+    TEST_ASSERT_TRUE(prox_prompt_active(&ps));
+    TEST_ASSERT_EQUAL(0, feed(200, 50));  // one prompt only
+    // Interrupted runs don't count: 2 below, 1 above, 2 below.
+    prox_reset();
+    feed(1000, 5);
+    feed(200, 3);
+    TEST_ASSERT_EQUAL(2, ps.below_count);
+    feed(300, 2);
+    TEST_ASSERT_EQUAL(0, ps.below_count);
+    TEST_ASSERT_EQUAL(0, feed(200, 3));
+}
+
+static void test_prox_reprompt_needs_leave_zone_and_cooldown() {
+    prox_reset();
+    feed(200, 6);
+    TEST_ASSERT_TRUE(prox_prompt_active(&ps));
+    prox_prompt_begin(&ps, clk);
+    uint32_t promptAt = clk;
+    prox_resolve(&ps, PROX_CHOICE_IGNORE, clk + 1000);
+    TEST_ASSERT_EQUAL(PROX_LATCH_WAIT, ps.latch);
+    // Stays close for 30 s: keeps beeping, never re-prompted.
+    TEST_ASSERT_EQUAL(0, feed(200, 860));
+    TEST_ASSERT_EQUAL(PROX_ZONE_CRITICAL, last.zone);
+    TEST_ASSERT_TRUE(clk - promptAt > 30000);
+
+    // Leaves the zone (past 250 + 50) but comes back within the cooldown: no prompt.
+    prox_reset();
+    feed(200, 6);
+    prox_prompt_begin(&ps, clk);
+    promptAt = clk;
+    prox_resolve(&ps, PROX_CHOICE_SHOW, clk);
+    feed(350, 5);   // left
+    TEST_ASSERT_EQUAL(0, feed(200, 10));
+    TEST_ASSERT_TRUE(clk - promptAt < 10000);
+    // Only past 250 mm but not past 300 mm, even after the cooldown: still no prompt.
+    prox_reset();
+    feed(200, 6);
+    prox_prompt_begin(&ps, clk);
+    prox_resolve(&ps, PROX_CHOICE_TIMEOUT, clk);
+    feed(280, 400);  // 14 s inside the hysteresis band
+    TEST_ASSERT_EQUAL(0, feed(200, 10));
+    // Left the zone AND cooldown passed: the next approach prompts again.
+    feed(400, 10);
+    TEST_ASSERT_EQUAL(PROX_LATCH_ARMED, ps.latch);
+    TEST_ASSERT_EQUAL(1, feed(200, 10));
+}
+
+static void test_prox_approach_escalates_but_never_to_critical() {
+    prox_reset();
+    // Closing at ~2.9 m/s (100 mm per 35 ms), from 1190 mm.
+    int sawEscalation = 0, criticalAbove250 = 0;
+    for (int mm = 1190; mm >= 260; mm -= 100) {
+        feed((uint16_t)mm, 1);
+        if (last.zone > ps.dist_zone) sawEscalation = 1;
+        if (last.zone == PROX_ZONE_CRITICAL && last.filtered_mm >= 250) criticalAbove250 = 1;
+        TEST_ASSERT_FALSE(last.enter_critical);
+    }
+    TEST_ASSERT_TRUE(sawEscalation);
+    TEST_ASSERT_FALSE(criticalAbove250);
+    TEST_ASSERT_TRUE(last.speed_mm_s > 1500);
+    // FAST stays FAST however fast the approach.
+    TEST_ASSERT_EQUAL(PROX_ZONE_FAST, ps.dist_zone);
+    TEST_ASSERT_EQUAL(PROX_ZONE_FAST, last.zone);
+
+    // Normal walking speed (~1.2 m/s, 42 mm per 35 ms): below 1500 mm/s, no escalation.
+    prox_reset();
+    for (int mm = 1190; mm >= 760; mm -= 42) {
+        feed((uint16_t)mm, 1);
+        TEST_ASSERT_EQUAL(ps.dist_zone, last.zone);
+    }
+}
+
+static void test_prox_faults_reinit_and_recovery() {
+    prox_reset();
+    feed(500, 3);
+    int faults = 0, reinits = 0;
+    for (int i = 1; i <= 25; i++) {
+        clk += 150;
+        last = prox_update(&ps, &cfg, tof_classify(65535, 1), clk);
+        faults += last.fault;
+        reinits += last.reinit;
+        if (i == 4) TEST_ASSERT_EQUAL(0, faults);
+        if (i == 5) TEST_ASSERT_EQUAL(1, faults);
+        if (i == 10) TEST_ASSERT_EQUAL(1, reinits);
+    }
+    TEST_ASSERT_EQUAL(1, faults);   // earcon only once
+    TEST_ASSERT_EQUAL(2, reinits);  // at failures 10 and 20
+    TEST_ASSERT_EQUAL(PROX_ZONE_CLEAR, last.zone);  // a dead sensor doesn't beep
+    feed(500, 1);
+    TEST_ASSERT_TRUE(last.recovered);
+    feed(500, 1);
+    TEST_ASSERT_FALSE(last.recovered);
+    TEST_ASSERT_EQUAL(0, ps.fail_count);
+}
+
+static void test_prox_decision_window_pauses_during_speech() {
+    prox_reset();
+    feed(200, 6);
+    TEST_ASSERT_FALSE(prox_prompt_tick(&ps, &cfg, clk + 100, 0));  // PENDING: no window yet
+    prox_prompt_begin(&ps, clk);
+    uint32_t t = clk;
+    for (int i = 0; i < 30; i++) { t += 100; TEST_ASSERT_FALSE(prox_prompt_tick(&ps, &cfg, t, 1)); }  // 3 s of speech
+    for (int i = 0; i < 49; i++) { t += 100; TEST_ASSERT_FALSE(prox_prompt_tick(&ps, &cfg, t, 0)); }
+    t += 100;
+    TEST_ASSERT_TRUE(prox_prompt_tick(&ps, &cfg, t, 0));  // 5 s without speech
+    // Hard cap: speech that never ends still times out at 3 x 5 s.
+    prox_reset();
+    feed(200, 6);
+    prox_prompt_begin(&ps, clk);
+    TEST_ASSERT_FALSE(prox_prompt_tick(&ps, &cfg, clk + 14900, 1));
+    TEST_ASSERT_TRUE(prox_prompt_tick(&ps, &cfg, clk + 15000, 1));
+}
+
+static void test_prox_beep_rates() {
+    TEST_ASSERT_EQUAL(0, prox_beep_for(PROX_ZONE_CLEAR).interval_ms);
+    TEST_ASSERT_EQUAL(1000, prox_beep_for(PROX_ZONE_SLOW).interval_ms);
+    TEST_ASSERT_EQUAL(333, prox_beep_for(PROX_ZONE_MEDIUM).interval_ms);
+    TEST_ASSERT_EQUAL(167, prox_beep_for(PROX_ZONE_FAST).interval_ms);
+    TEST_ASSERT_TRUE(prox_beep_for(PROX_ZONE_FAST).hz > prox_beep_for(PROX_ZONE_MEDIUM).hz);
+    prox_reset();
+    feed(1000, 5);
+    uint32_t t = clk;
+    TEST_ASSERT_TRUE(prox_beep_due(&ps, t));        // first beep at once
+    TEST_ASSERT_FALSE(prox_beep_due(&ps, t + 999));
+    TEST_ASSERT_TRUE(prox_beep_due(&ps, t + 1000));
+}
+
+// ---- button gestures ----
+static btn_seq_t bs;
+static uint32_t bt;
+/** Holds the level for ms (polled every 2 ms); returns the last non-NONE action. */
+static btn_action_t level(int down, uint32_t ms, btn_event_t* got = nullptr) {
+    btn_action_t a = BTN_NONE;
+    for (uint32_t i = 0; i < ms; i += 2) {
+        bt += 2;
+        btn_event_t e = btn_seq_update(&bs, down, bt, 500, 400);
+        if (e.action != BTN_NONE) { a = e.action; if (got) *got = e; }
+    }
+    return a;
+}
+
+static void test_button_tap_double_triple_hold() {
+    btn_seq_init(&bs); bt = 0;
+    btn_event_t e = {};
+    TEST_ASSERT_EQUAL(BTN_NONE, level(1, 100));
+    TEST_ASSERT_EQUAL(BTN_NONE, level(0, 398));     // still inside the multi-tap window
+    TEST_ASSERT_EQUAL(BTN_TAP, level(0, 10, &e));
+    TEST_ASSERT_TRUE(e.wait_ms >= 400 && e.wait_ms < 410);  // the added single-tap latency
+
+    TEST_ASSERT_EQUAL(BTN_NONE, level(1, 80)); TEST_ASSERT_EQUAL(BTN_NONE, level(0, 150));
+    TEST_ASSERT_EQUAL(BTN_NONE, level(1, 80));
+    TEST_ASSERT_EQUAL(BTN_DOUBLE, level(0, 500));
+
+    TEST_ASSERT_EQUAL(BTN_NONE, level(1, 80)); TEST_ASSERT_EQUAL(BTN_NONE, level(0, 150));
+    TEST_ASSERT_EQUAL(BTN_NONE, level(1, 80)); TEST_ASSERT_EQUAL(BTN_NONE, level(0, 150));
+    TEST_ASSERT_EQUAL(BTN_NONE, level(1, 80));
+    TEST_ASSERT_EQUAL(BTN_TRIPLE, level(0, 4));     // decided at the third release
+    TEST_ASSERT_EQUAL(BTN_NONE, level(0, 600));     // and nothing after it
+
+    TEST_ASSERT_EQUAL(BTN_HOLD, level(1, 600));
+    TEST_ASSERT_EQUAL(BTN_HOLD_RELEASE, level(0, 4));
+    TEST_ASSERT_EQUAL(BTN_NONE, level(0, 600));
+
+    // Taps further apart than the window are separate single taps.
+    TEST_ASSERT_EQUAL(BTN_TAP, (level(1, 80), level(0, 450)));
+    TEST_ASSERT_EQUAL(BTN_TAP, (level(1, 80), level(0, 450)));
+    // A hold after a tap drops the tap and starts the question.
+    level(1, 80); level(0, 150);
+    TEST_ASSERT_EQUAL(BTN_HOLD, level(1, 600));
+    TEST_ASSERT_EQUAL(BTN_HOLD_RELEASE, level(0, 500));
+}
+
+static void test_triple_tap_during_prompt_cancels_and_toggles() {
+    prox_reset();
+    feed(200, 6);
+    prox_prompt_begin(&ps, clk);
+    btn_seq_init(&bs); bt = 0;
+    level(1, 80); level(0, 150); level(1, 80); level(0, 150); level(1, 80);
+    btn_action_t a = level(0, 4);
+    TEST_ASSERT_EQUAL(BTN_TRIPLE, a);
+    TEST_ASSERT_EQUAL(PROX_CHOICE_CANCEL, prox_choice_for((prox_btn_t)a));
+    prox_resolve(&ps, prox_choice_for((prox_btn_t)a), clk);
+    TEST_ASSERT_FALSE(prox_prompt_active(&ps));
+    // The board then turns the mode off, which re-initialises the state.
+    TEST_ASSERT_EQUAL(PROX_CHOICE_SHOW, prox_choice_for(PROX_BTN_TAP));
+    TEST_ASSERT_EQUAL(PROX_CHOICE_IGNORE, prox_choice_for(PROX_BTN_DOUBLE));
+    TEST_ASSERT_EQUAL(PROX_CHOICE_CANCEL, prox_choice_for(PROX_BTN_HOLD));
 }
 
 int main(int, char**) {
@@ -128,5 +425,19 @@ int main(int, char**) {
     RUN_TEST(test_audio_header_roundtrip_and_bytes);
     RUN_TEST(test_caps_bytes);
     RUN_TEST(test_seq_wraparound);
+    RUN_TEST(test_prox_wire_bytes);
+    RUN_TEST(test_prox_config_validity);
+    RUN_TEST(test_prox_zones_default_thresholds);
+    RUN_TEST(test_prox_hysteresis_no_flicker);
+    RUN_TEST(test_prox_median_ignores_single_spike);
+    RUN_TEST(test_prox_no_target_is_clear_not_fault);
+    RUN_TEST(test_prox_critical_needs_n_consecutive_filtered);
+    RUN_TEST(test_prox_reprompt_needs_leave_zone_and_cooldown);
+    RUN_TEST(test_prox_approach_escalates_but_never_to_critical);
+    RUN_TEST(test_prox_faults_reinit_and_recovery);
+    RUN_TEST(test_prox_decision_window_pauses_during_speech);
+    RUN_TEST(test_prox_beep_rates);
+    RUN_TEST(test_button_tap_double_triple_hold);
+    RUN_TEST(test_triple_tap_during_prompt_cancels_and_toggles);
     return UNITY_END();
 }

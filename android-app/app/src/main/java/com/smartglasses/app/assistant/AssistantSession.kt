@@ -182,7 +182,9 @@ class AssistantSession(
             is CaptureEvent.Started -> {
                 if (e.resend) return  // same interaction, photo coming again
                 job?.cancel()  // a new photo supersedes whatever was running
-                arriving = newTimeline(Source.GLASSES, if (e.question) "question" else "tap").apply {
+                // A SHOW tap from a critical proximity prompt is described exactly like a tap; the
+                // mode marks it so ProximityMonitor can put the description on the alert card.
+                arriving = newTimeline(Source.GLASSES, when { e.question -> "question"; e.proximity -> MODE_PROXIMITY_SHOW; else -> "tap" }).apply {
                     boardMarks.forEach { (stage, at) -> mark(stage, at) }
                     boardMarks.clear()
                     mark(Stage.IMAGE_HEADER)
@@ -194,7 +196,7 @@ class AssistantSession(
                 _run.value = it.copy(receivedBytes = e.receivedBytes, totalBytes = e.totalBytes)
             }
             is CaptureEvent.Completed -> {
-                val t = arriving ?: newTimeline(Source.GLASSES, if (e.question) "question" else "tap")
+                val t = arriving ?: newTimeline(Source.GLASSES, when { e.question -> "question"; e.proximity -> MODE_PROXIMITY_SHOW; else -> "tap" })
                 arriving = null
                 t.mark(Stage.IMAGE_RECEIVED)
                 t.put("transfer_kbps", "%.1f".format(Locale.US, e.jpeg.size / 1.024 / e.transferMs.coerceAtLeast(1)))
@@ -449,6 +451,8 @@ class AssistantSession(
     }
 
     companion object {
+        /** Timeline / History mode of the photo taken by a SHOW tap during a critical proximity prompt. */
+        const val MODE_PROXIMITY_SHOW = "proximity_show"
         private const val TAG = "AssistantSession"
         private const val PREVIEW_PX = 512
         private const val TOF_WAIT_MS = 4_000L

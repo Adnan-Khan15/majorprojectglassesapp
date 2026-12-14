@@ -15,13 +15,14 @@ cd android-app && ./gradlew testOfflineDebugUnitTest assembleOfflineDebug   # fl
 scripts/check-apk-permissions.sh   # the offline APKs must have no network permission
 # Firmware (needs `pip install platformio`)
 cd esp32-firmware && pio run            # build for the board
-cd esp32-firmware && pio test -e native # host tests of lib/glasses_core (ADPCM, CRC32, ToF filter, frames)
+cd esp32-firmware && pio test -e native # host tests of lib/glasses_core (ADPCM, CRC32, ToF filter, frames, proximity, button gestures)
 ```
 
 ## Rules for working in this repo
 - **Evidence rule.** Anything that touches the board, speaker, mic, BLE radio, or phone GPU is "implemented, awaiting hardware verification" until the user runs the steps in `docs/HARDWARE_TESTS.md`. Never state a measurement that wasn't taken, and never present a guessed root cause as fact (e.g. why 512-byte BLE chunks stalled, or the one-off black 3.6 KB image).
 - **The BLE contract has two copies**: `esp32-firmware/include/glasses_protocol.h` and `android-app/.../ble/GlassesProtocol.kt`. Change both together.
 - **A tap must keep working** at every commit: button → photo + distance → spoken description.
+- **Button map (firmware 0.7.0):** single tap = describe (decided after the multi-tap window, default 400 ms); hold = question; triple tap = proximity mode on/off (always, even during a prompt); double tap = IGNORE, only during a critical proximity prompt. Gestures are classified in `lib/glasses_core/src/button_seq.c` (host-tested).
 - **Arduino IDE sketch is generated.** `esp32-firmware/arduino/SmartGlasses/` is written by `scripts/make_arduino_sketch.py` from `src/`, `include/` and `lib/glasses_core/`. Never edit it by hand; after any firmware change re-run the script (`scripts/tests/test_arduino_sketch.py` fails otherwise).
 - **The model is never bundled.** `ai/ModelStore` imports/verifies it (manifest: `app/src/main/assets/model-manifest.json`).
 - **Never commit** model files (`*.litertlm`), keystores, or `local.properties`.
@@ -42,3 +43,10 @@ cd esp32-firmware && pio test -e native # host tests of lib/glasses_core (ADPCM,
 - One pipeline: `assistant/AssistantSession` (tap, glasses question, phone-mic question). Speech goes out through `speech/SpeechOutput`.
 - Audio on the link: 16 kHz IMA ADPCM, 400-sample frames, encoder state in each 8-byte header; downlink paced by EVT_CREDITS.
 - Settings: `settings/AppSettings` (phone) and `src/settings.cpp` (NVS on the board); the phone pushes its values once per connection (`GlassesApp` `onFirstCaps`).
+
+## Proximity mode (Phase 4)
+- Board: `src/prox_mode.cpp` (ranging task, beeps, critical prompt, sensor-fault recovery); all decisions in pure C `lib/glasses_core/src/proximity.c` (zones, hysteresis, median filter, approach escalation up to FAST only, critical latch, faults), host-tested. `src/tof.cpp` shares one I2C lock between continuous ranging and a tap's accurate reading.
+- **Always OFF at boot**; the on/off state is never stored in NVS (thresholds are). The board is the source of truth: the app mirrors CAPS byte 24 / `EVT_PROX_STATE` and never switches it on by itself.
+- Re-prompt rule: after a choice, the next prompt needs the distance past critical + hysteresis **and** the cooldown since the last prompt.
+- Audio priority: speech > critical alert > beeps. Beeps pause while speech plays, the button is down, or the mic records.
+- Phone: `assistant/ProximityTracker` (pure, tested) + `ProximityMonitor` (card, vibration, TalkBack, prompt speech, History). Wording in `AnswerComposer`.

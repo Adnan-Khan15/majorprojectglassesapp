@@ -16,6 +16,24 @@ static SemaphoreHandle_t doneSem = nullptr;
 static volatile uint8_t asyncSamples = 0;
 static tof_result_t asyncResult;
 static TaskHandle_t task = nullptr;
+static uint16_t currentBudgetMs = 0;          // budget programmed into the sensor
+static volatile bool contWanted = false;      // proximity mode wants continuous ranging
+static bool contRunning = false;              // the sensor is actually ranging continuously
+static uint16_t contBudgetMs = 33;
+
+/** Caller holds busLock. Reprogramming the budget takes a few ms, so only when it changes. */
+static void setBudget(uint16_t ms) {
+    if (currentBudgetMs == ms) return;
+    sensor.setMeasurementTimingBudget((uint32_t)ms * 1000);
+    currentBudgetMs = ms;
+}
+
+/** Caller holds busLock. */
+static void startContLocked() {
+    setBudget(contBudgetMs);
+    sensor.startContinuous(0);  // back-to-back
+    contRunning = true;
+}
 
 static tof_result_t noSensor(uint8_t n) {
     tof_result_t r = {};
@@ -24,20 +42,86 @@ static tof_result_t noSensor(uint8_t n) {
     return r;
 }
 
+/** Caller holds busLock (or is begin()). */
+static bool initSensor() {
+    sensor.setTimeout(500);
+    currentBudgetMs = 0;
+    contRunning = false;
+    if (!sensor.init()) return false;
+    // Default (not long-range) mode: ~50 mm - 1.2 m. A longer budget = better accuracy.
+    setBudget(settings::get().tofBudgetMs);
+    return true;
+}
+
 bool begin() {
     busLock = xSemaphoreCreateMutex();
     doneSem = xSemaphoreCreateBinary();
     Wire.begin(PIN_TOF_SDA, PIN_TOF_SCL);
     Wire.setClock(400000);
-    sensor.setTimeout(500);
-    if (!sensor.init()) {
+    if (!initSensor()) {
         Serial.println("[TOF] !! VL53L0X init failed - check SDA->D10 (GPIO9), SCL->D8 (GPIO7), 3V3, GND");
         return isOk = false;
     }
-    // Default (not long-range) mode: ~50 mm - 1.2 m. A longer budget = better accuracy.
-    sensor.setMeasurementTimingBudget((uint32_t)settings::get().tofBudgetMs * 1000);
-    Serial.printf("[TOF] VL53L0X OK, timing budget %u ms\n", settings::get().tofBudgetMs);
+    // Not ranging until proximity mode is turned on (always off at boot).
+    Serial.printf("[TOF] VL53L0X OK, timing budget %u ms (idle: proximity mode off)\n", settings::get().tofBudgetMs);
     return isOk = true;
+}
+
+bool reinit() {
+    xSemaphoreTake(busLock, portMAX_DELAY);
+    Wire.end();
+    Wire.begin(PIN_TOF_SDA, PIN_TOF_SCL);
+    Wire.setClock(400000);
+    isOk = initSensor();
+    if (isOk && contWanted) startContLocked();
+    xSemaphoreGive(busLock);
+    Serial.printf("[TOF] re-init %s%s\n", isOk ? "OK" : "FAILED", isOk && contWanted ? ", continuous ranging restarted" : "");
+    return isOk;
+}
+
+bool startContinuous(uint16_t budgetMs) {
+    xSemaphoreTake(busLock, portMAX_DELAY);
+    contWanted = true;
+    contBudgetMs = budgetMs;
+    if (isOk) {
+        if (contRunning) sensor.stopContinuous();
+        startContLocked();
+    }
+    bool ok = isOk;
+    xSemaphoreGive(busLock);
+    Serial.printf("[TOF] continuous ranging %s (budget %u ms)\n", ok ? "started" : "NOT started: no sensor", budgetMs);
+    return ok;
+}
+
+void stopContinuous() {
+    xSemaphoreTake(busLock, portMAX_DELAY);
+    contWanted = false;
+    if (isOk && contRunning) sensor.stopContinuous();
+    contRunning = false;
+    xSemaphoreGive(busLock);
+    Serial.println("[TOF] continuous ranging stopped (sensor idle)");
+}
+
+tof_sample_t readContinuous(uint32_t timeoutMs) {
+    tof_sample_t s = {65535, TOF_RAW_TIMEOUT};
+    xSemaphoreTake(busLock, portMAX_DELAY);
+    if (isOk && contRunning) {
+        // Poll the data-ready bit with short sleeps (the driver's own wait spins on the CPU).
+        uint32_t t0 = millis();
+        bool ready = false;
+        while (millis() - t0 < timeoutMs) {
+            uint8_t st = sensor.readReg(VL53L0X::RESULT_INTERRUPT_STATUS);
+            if (sensor.last_status != 0) break;  // I2C error (e.g. sensor unplugged)
+            if (st & 0x07) { ready = true; break; }
+            vTaskDelay(pdMS_TO_TICKS(2));
+        }
+        if (ready) {
+            uint16_t mm = sensor.readRangeContinuousMillimeters();  // data is ready: returns at once
+            s = tof_classify(mm, sensor.timeoutOccurred() || sensor.last_status != 0);
+        }
+    }
+    xSemaphoreGive(busLock);
+    return s;
 }
 
 bool ok() { return isOk; }
@@ -48,11 +132,17 @@ tof_result_t measure(uint8_t n) {
     if (!isOk) return noSensor(n);
     xSemaphoreTake(busLock, portMAX_DELAY);
     uint32_t t0 = millis();
+    // Proximity mode may be ranging continuously with a short budget: pause it for the
+    // accurate reading, then put it back.
+    bool resume = contRunning;
+    if (resume) { sensor.stopContinuous(); contRunning = false; }
+    setBudget(settings::get().tofBudgetMs);
     tof_sample_t s[15];
     for (uint8_t i = 0; i < n; i++) {
         uint16_t mm = sensor.readRangeSingleMillimeters();
         s[i] = tof_classify(mm, sensor.timeoutOccurred());
     }
+    if (resume) startContLocked();
     xSemaphoreGive(busLock);
     tof_result_t r = tof_reduce(s, n, (n + 1) / 2);  // valid only if a majority of samples were
     Serial.printf("[TOF] %u samples in %lu ms -> median %u mm, %u valid, spread %u mm, flags 0x%02x\n",

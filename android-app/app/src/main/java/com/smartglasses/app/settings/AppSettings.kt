@@ -1,6 +1,7 @@
 package com.smartglasses.app.settings
 
 import android.content.SharedPreferences
+import com.smartglasses.app.ble.Frames
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -63,4 +64,27 @@ class AppSettings(private val prefs: SharedPreferences) {
     val sttEngine = enum("stt_engine", SttEngine.GEMMA_AUDIO)
     /** The camera is mounted on its side on the glasses: photos arrive rotated 90° anticlockwise. */
     val cameraRotation = enum("camera_rotation", CameraRotation.CW_90)
+
+    // ---- Proximity beeper (pushed to the glasses once per connection; they store them in NVS).
+    // The on/off state is NOT here: the glasses own it (always off at boot).
+    /** Presses closer together than this form a double / triple tap; a single tap waits this long. */
+    val tapGapMs = int("tap_gap_ms", 400)
+    val proxSlowMm = int("prox_slow_mm", 1200)
+    val proxMediumMm = int("prox_medium_mm", 700)
+    val proxFastMm = int("prox_fast_mm", 400)
+    val proxCriticalMm = int("prox_critical_mm", 250)
+    val proxHystMm = int("prox_hyst_mm", 50)
+    val proxDebounceN = int("prox_debounce_n", 3)
+    val proxCooldownS = int("prox_cooldown_s", 10)
+    /** Closing faster than this raises SLOW / MEDIUM one zone; 0 = off. */
+    val proxApproachMmS = int("prox_approach_mm_s", 1500)
+    val proxDecisionS = int("prox_decision_s", 5)
+    val proxBudgetMs = int("prox_budget_ms", 33)
+
+    fun proxConfig() = Frames.ProxConfig(
+        slowMm = proxSlowMm.value, mediumMm = proxMediumMm.value, fastMm = proxFastMm.value,
+        criticalMm = proxCriticalMm.value, hystMm = proxHystMm.value, debounceN = proxDebounceN.value,
+        cooldownS = proxCooldownS.value, approachMmS = proxApproachMmS.value, decisionS = proxDecisionS.value,
+        budgetMs = proxBudgetMs.value,
+    )
 }
