@@ -9,6 +9,8 @@
 #include "proximity.h"
 #include "button_seq.h"
 #include "elapsed.h"
+#include "menu_mode.h"
+#include "jpeg_size.h"
 
 void setUp() {}
 void tearDown() {}
@@ -120,6 +122,10 @@ static void test_caps_bytes() {
     c.features |= FEAT_PROX_VOICE;
     caps_pack(&c, b);
     TEST_ASSERT_EQUAL_HEX8(0x03, b[5]);
+    // Firmware 0.8.0: FEAT_HIRES (0x400) and FEAT_MENU (0x800).
+    c.features |= FEAT_HIRES | FEAT_MENU;
+    caps_pack(&c, b);
+    TEST_ASSERT_EQUAL_HEX8(0x0F, b[5]);
 }
 
 static void test_seq_wraparound() {
@@ -620,6 +626,77 @@ static void test_prox_old_reading_does_not_skip_the_cooldown() {
     TEST_ASSERT_EQUAL(PROX_LATCH_ARMED, ps.latch);
 }
 
+// ---- 0.8.0: language menu and high-res photos ----
+
+static void test_protocol_0_8_numbers() {  // same numbers in FramesTest.kt
+    TEST_ASSERT_EQUAL_HEX8(0x14, CMD_CAPTURE_HIRES);
+    TEST_ASSERT_EQUAL_HEX8(0x15, CMD_MENU);
+    TEST_ASSERT_EQUAL_HEX8(0x16, CMD_MENU_LISTEN);
+    TEST_ASSERT_EQUAL_HEX8(0x16, EVT_MENU);
+    TEST_ASSERT_EQUAL_HEX8(0x20, IMG_FLAG_HIRES);
+    TEST_ASSERT_EQUAL(7, STREAM_MENU);
+    TEST_ASSERT_EQUAL(4, MODE_HIRES);
+}
+
+static void test_menu_taps_select_and_hold_does_nothing() {
+    TEST_ASSERT_EQUAL(1, menu_taps(BTN_TAP));
+    TEST_ASSERT_EQUAL(2, menu_taps(BTN_DOUBLE));
+    TEST_ASSERT_EQUAL(3, menu_taps(BTN_TRIPLE));
+    TEST_ASSERT_EQUAL(0, menu_taps(BTN_HOLD));
+    TEST_ASSERT_EQUAL(0, menu_taps(BTN_HOLD_RELEASE));
+}
+
+static void test_menu_always_ends() {
+    menu_state_t m;
+    menu_init(&m);
+    TEST_ASSERT_EQUAL(MENU_END_NONE, menu_should_end(&m, 999999, 0, 1));  // off: nothing to end
+    uint32_t t = 0xFFFFFF00u;  // across the millis() wrap
+    menu_start(&m, t, 30);
+    TEST_ASSERT_EQUAL(MENU_END_NONE, menu_should_end(&m, t + 29999, 1, 0));
+    TEST_ASSERT_EQUAL(MENU_END_TIMEOUT, menu_should_end(&m, t + 30000, 1, 0));
+    TEST_ASSERT_EQUAL(MENU_END_LINK, menu_should_end(&m, t + 5, 0, 0));
+    TEST_ASSERT_EQUAL(MENU_END_ALERT, menu_should_end(&m, t + 5, 1, 1));
+    menu_start(&m, 0, 255);  // clamped
+    TEST_ASSERT_EQUAL(MENU_END_TIMEOUT, menu_should_end(&m, MENU_MAX_S * 1000u, 1, 0));
+    menu_start(&m, 0, 0);
+    TEST_ASSERT_EQUAL(MENU_END_TIMEOUT, menu_should_end(&m, 1000, 1, 0));
+}
+
+static void test_menu_mic_waits_for_a_silent_speaker() {
+    menu_state_t m;
+    menu_init(&m);
+    menu_listen(&m, 5);  // menu off: ignored
+    TEST_ASSERT_EQUAL(MENU_ACT_NONE, menu_step(&m, 0, 1, 0));
+    menu_start(&m, 0, 60);
+    TEST_ASSERT_EQUAL(MENU_ACT_NONE, menu_step(&m, 10, 1, 0));  // nobody asked yet
+    menu_listen(&m, 5);
+    TEST_ASSERT_EQUAL(MENU_ACT_NONE, menu_step(&m, 20, 0, 0));  // the question is still playing
+    TEST_ASSERT_EQUAL(MENU_ACT_NONE, menu_step(&m, 30, 1, 1));  // a press is being decided
+    TEST_ASSERT_EQUAL(MENU_ACT_OPEN_MIC, menu_step(&m, 40, 1, 0));
+    menu_listen_begin(&m, 40);
+    TEST_ASSERT_EQUAL(MENU_ACT_NONE, menu_step(&m, 5039, 1, 0));
+    TEST_ASSERT_EQUAL(MENU_ACT_CLOSE_MIC, menu_step(&m, 5040, 1, 0));
+    TEST_ASSERT_EQUAL(MENU_ACT_NONE, menu_step(&m, 5050, 1, 0));
+    // A press closes an open window at once.
+    menu_listen(&m, 5);
+    TEST_ASSERT_EQUAL(MENU_ACT_OPEN_MIC, menu_step(&m, 6000, 1, 0));
+    menu_listen_begin(&m, 6000);
+    TEST_ASSERT_EQUAL(MENU_ACT_CLOSE_MIC, menu_step(&m, 6100, 1, 1));
+}
+
+static void test_jpeg_size_from_the_picture() {
+    const uint8_t j[] = {0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 1, 2, 0xFF, 0xDB, 0, 3, 9,
+                         0xFF, 0xC0, 0, 17, 8, 0x04, 0xB0, 0x06, 0x40, 3, 0xFF, 0xDA};
+    uint16_t w = 0, h = 0;
+    TEST_ASSERT_TRUE(jpeg_size(j, sizeof j, &w, &h));
+    TEST_ASSERT_EQUAL(1600, w);
+    TEST_ASSERT_EQUAL(1200, h);
+    TEST_ASSERT_FALSE(jpeg_size(j, 15, &w, &h));   // cut before the size
+    TEST_ASSERT_FALSE(jpeg_size(j + 1, 20, &w, &h));
+    const uint8_t noSof[] = {0xFF, 0xD8, 0xFF, 0xDA, 0, 4, 1, 2, 3, 4, 5, 6};
+    TEST_ASSERT_FALSE(jpeg_size(noSof, sizeof noSof, &w, &h));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_crc32_check_value);
@@ -655,5 +732,10 @@ int main(int, char**) {
     RUN_TEST(test_double_tap_means_nothing_to_the_prompt);
     RUN_TEST(test_hold_does_not_hit_the_question_cap_at_once);
     RUN_TEST(test_prox_old_reading_does_not_skip_the_cooldown);
+    RUN_TEST(test_protocol_0_8_numbers);
+    RUN_TEST(test_menu_taps_select_and_hold_does_nothing);
+    RUN_TEST(test_menu_always_ends);
+    RUN_TEST(test_menu_mic_waits_for_a_silent_speaker);
+    RUN_TEST(test_jpeg_size_from_the_picture);
     return UNITY_END();
 }

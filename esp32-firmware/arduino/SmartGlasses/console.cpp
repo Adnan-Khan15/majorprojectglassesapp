@@ -30,6 +30,7 @@ static void help() {
     Serial.println(
         "  p              simulate a button tap\n"
         "  h              simulate a 2 s hold-to-talk\n"
+        "  big            take one high-res photo (nothing is sent) and one VGA photo after it\n"
         "  caps           status of camera / ToF / speaker / mic, settings\n"
         "  tone [hz] [ms] speaker test tone (default 1000 500)\n"
         "  vol [0-100]    volume, % of ceiling\n"
@@ -125,7 +126,11 @@ static void run(char* cmd) {
     const char* c = argv[0];
     if (!strcmp(c, "?") || !strcmp(c, "list")) help();
     else if (!strcmp(c, "caps")) caps();
-    else if (!strcmp(c, "tone")) {
+    else if (!strcmp(c, "big")) {
+        camera::Shot s;  // both log their size, bytes and free PSRAM
+        if (!camera::captureHires(s)) Serial.println("[CAM] no high-res photo");
+        if (!camera::capture(s)) Serial.println("[CAM] !! VGA photo after it FAILED");
+    } else if (!strcmp(c, "tone")) {
         int hz = argc > 1 ? atoi(argv[1]) : 1000, ms = argc > 2 ? atoi(argv[2]) : 500;
         Serial.printf("[SPK] tone %d Hz, %d ms at volume %u%% of ceiling %u%%\n", hz, ms,
                       settings::get().volume, settings::get().ceilingPct);

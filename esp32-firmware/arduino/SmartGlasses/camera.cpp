@@ -3,6 +3,7 @@
 #include "camera.h"
 #include <Arduino.h>
 #include "esp_camera.h"
+#include "jpeg_size.h"
 
 namespace camera {
 
@@ -26,13 +27,27 @@ namespace camera {
 
 // VGA keeps print legible for OCR while staying small enough to send quickly.
 static constexpr framesize_t CAPTURE_SIZE = FRAMESIZE_VGA;
+static constexpr uint16_t CAPTURE_W = 640, CAPTURE_H = 480;
 static constexpr int JPEG_QUALITY = 12;  // 0-63, lower = better quality, bigger file
+static constexpr uint32_t GRAB_TIMEOUT_MS = 2500;
+// Frames skipped after a size switch, so exposure can settle at the new size.
+static constexpr int HIRES_SETTLE_FRAMES = 2;
+
+// High-res attempts, best first. The driver's JPEG buffer is fixed by the size given at init, so a
+// very detailed scene may not fit: the next step uses stronger compression, then a smaller size.
+struct HiresStep { framesize_t size; uint16_t w, h; int quality; };
+static constexpr HiresStep HIRES_STEPS[] = {
+    {FRAMESIZE_UXGA, 1600, 1200, 8}, {FRAMESIZE_UXGA, 1600, 1200, 12}, {FRAMESIZE_SXGA, 1280, 1024, 8},
+};
+static constexpr int HIRES_STEP_COUNT = 3;
 // A VGA JPEG under this is almost certainly a black/blank frame.
 static constexpr size_t SUSPICIOUSLY_SMALL_JPEG = 8000;
 
 static bool isOk = false;
 static uint32_t readyMs = 0;
-static uint8_t pid = 0;
+static uint16_t pid = 0;
+static framesize_t bufferSize = CAPTURE_SIZE;  // what the driver's buffers were allocated for
+static int hiresFrom = 0;                      // first step that works on this board (learnt until reboot)
 static uint8_t* buf = nullptr;
 static size_t bufCap = 0;
 static Shot lastShot;
@@ -51,23 +66,34 @@ bool begin() {
     c.pin_pwdn = PWDN_GPIO_NUM; c.pin_reset = RESET_GPIO_NUM;
     c.xclk_freq_hz = 20000000;
     c.pixel_format = PIXFORMAT_JPEG;
-    c.frame_size = CAPTURE_SIZE;
     c.jpeg_quality = JPEG_QUALITY;
     c.fb_location = CAMERA_FB_IN_PSRAM;
     // Two buffers + GRAB_LATEST: the sensor keeps capturing, so a press gets a frame from "now".
     c.fb_count = 2;
     c.grab_mode = CAMERA_GRAB_LATEST;
 
-    esp_err_t err = esp_camera_init(&c);
-    if (err != ESP_OK) {
-        Serial.printf("[CAM] init failed, error 0x%x\n", err);
-        return isOk = false;
+    // The driver sizes its buffers at init and never grows them, so start at the largest size
+    // wanted later and then run at VGA.
+    static constexpr framesize_t INIT_SIZES[] = {FRAMESIZE_UXGA, FRAMESIZE_SXGA, CAPTURE_SIZE};
+    esp_err_t err = ESP_FAIL;
+    for (framesize_t size : INIT_SIZES) {
+        c.frame_size = size;
+        err = esp_camera_init(&c);
+        if (err == ESP_OK) { bufferSize = size; break; }
+        Serial.printf("[CAM] init with %s buffers failed, error 0x%x\n",
+                      size == FRAMESIZE_UXGA ? "UXGA" : (size == FRAMESIZE_SXGA ? "SXGA" : "VGA"), err);
+        esp_camera_deinit();
     }
+    if (err != ESP_OK) return isOk = false;
     sensor_t* s = esp_camera_sensor_get();
+    if (bufferSize != CAPTURE_SIZE) s->set_framesize(s, CAPTURE_SIZE);
+    if (bufferSize == FRAMESIZE_SXGA) hiresFrom = 2;
     s->set_vflip(s, 1);    // mounted upside down
     s->set_hmirror(s, 1);
     pid = s->id.PID;
-    Serial.printf("[CAM] sensor PID 0x%02x (0x26 = OV2640, 0x36 = OV3660)\n", pid);
+    Serial.printf("[CAM] sensor PID 0x%04x (0x0026 = OV2640, 0x3660 = OV3660), buffers for %s, running at VGA, PSRAM %u free\n",
+                  pid, bufferSize == FRAMESIZE_UXGA ? "UXGA" : (bufferSize == FRAMESIZE_SXGA ? "SXGA" : "VGA only"),
+                  (unsigned)ESP.getFreePsram());
     readyMs = millis();
     return isOk = true;
 }
@@ -75,9 +101,41 @@ bool begin() {
 bool ok() { return isOk; }
 const Shot& last() { return lastShot; }
 
+bool hiresAvailable() { return isOk && bufferSize != CAPTURE_SIZE; }
+
+/**
+ * A frame that really has this size: after a size switch the queue still holds frames of the old
+ * one. Skips `settle` good frames first. Null if none arrives in time.
+ */
+static camera_fb_t* grab(uint16_t w, uint16_t h, int settle) {
+    uint32_t t0 = millis();
+    int stale = 0;
+    while (millis() - t0 < GRAB_TIMEOUT_MS) {
+        camera_fb_t* fb = esp_camera_fb_get();
+        if (!fb) return nullptr;
+        uint16_t fw = 0, fh = 0;
+        if (jpeg_size(fb->buf, fb->len, &fw, &fh) && fw == w && fh == h) {
+            if (settle-- <= 0) {
+                if (stale) Serial.printf("[CAM] skipped %d frame(s) of another size\n", stale);
+                fb->width = fw;
+                fb->height = fh;
+                return fb;
+            }
+        } else {
+            stale++;
+        }
+        esp_camera_fb_return(fb);
+    }
+    Serial.printf("[CAM] no %ux%u frame within %lu ms (%d of another size)\n", w, h, (unsigned long)GRAB_TIMEOUT_MS, stale);
+    return nullptr;
+}
+
+/** Copies the frame to our own buffer, gives it back to the driver and fills the shot. */
+static bool keep(camera_fb_t* fb, size_t firstLen, Shot& out);
+
 bool capture(Shot& out) {
     if (!isOk) return false;
-    camera_fb_t* fb = esp_camera_fb_get();
+    camera_fb_t* fb = grab(CAPTURE_W, CAPTURE_H, 0);
     if (!fb) { Serial.println("[CAM] capture failed"); return false; }
     size_t firstLen = 0;
     // Diagnostic mitigation, NOT a root-cause fix: a black ~3.6 KB frame was seen once and
@@ -85,10 +143,38 @@ bool capture(Shot& out) {
     if (fb->len < SUSPICIOUSLY_SMALL_JPEG) {
         firstLen = fb->len;
         esp_camera_fb_return(fb);
-        fb = esp_camera_fb_get();
+        fb = grab(CAPTURE_W, CAPTURE_H, 0);
         if (!fb) { Serial.println("[CAM] capture failed on retry"); return false; }
         Serial.printf("[DIAG] small frame %u bytes -> retried, new frame %u bytes\n", (unsigned)firstLen, (unsigned)fb->len);
     }
+    return keep(fb, firstLen, out);
+}
+
+bool captureHires(Shot& out) {
+    if (!hiresAvailable()) return false;
+    sensor_t* s = esp_camera_sensor_get();
+    uint32_t t0 = millis();
+    bool got = false;
+    for (int i = hiresFrom; i < HIRES_STEP_COUNT && !got; i++) {
+        const HiresStep& step = HIRES_STEPS[i];
+        s->set_framesize(s, step.size);
+        s->set_quality(s, step.quality);
+        camera_fb_t* fb = grab(step.w, step.h, HIRES_SETTLE_FRAMES);
+        if (fb) {
+            got = keep(fb, 0, out);
+            hiresFrom = i;  // steps that failed before it aren't tried again before a reboot (each costs seconds)
+            if (got) Serial.printf("[CAM] high-res photo: %ux%u, quality %d, %u bytes, taken in %lu ms\n", out.width, out.height,
+                                   step.quality, (unsigned)out.len, (unsigned long)(millis() - t0));
+        } else {
+            Serial.printf("[CAM] %ux%u at quality %d failed\n", step.w, step.h, step.quality);
+        }
+    }
+    s->set_quality(s, JPEG_QUALITY);
+    s->set_framesize(s, CAPTURE_SIZE);  // capture() skips what is left of the large frames
+    return got;
+}
+
+static bool keep(camera_fb_t* fb, size_t firstLen, Shot& out) {
     if (fb->len > bufCap) {
         free(buf);
         bufCap = fb->len + 16 * 1024;

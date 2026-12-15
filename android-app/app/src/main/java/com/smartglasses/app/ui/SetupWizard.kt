@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -77,7 +78,7 @@ fun SetupWizard(onDone: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text("Set up your glasses", style = MaterialTheme.typography.headlineMedium)
-            Text("Four steps. Only the first is needed to start; you can finish the others later in Settings.",
+            Text("Only Bluetooth access is needed to start; you can finish the other steps later in Settings.",
                 style = MaterialTheme.typography.bodyLarge)
 
             Step(1, "Bluetooth access", hasBt,
@@ -104,6 +105,13 @@ fun SetupWizard(onDone: () -> Unit) {
                     is LinkState.Connected -> "Connected."
                     else -> "Switch the glasses on. They connect by themselves once Bluetooth access is allowed: there's no pairing step."
                 }) {}
+
+            Section("") {
+                Text("6. Language", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+                Text("If you don't choose here, the glasses ask the first time they connect.", style = MaterialTheme.typography.bodyMedium)
+                LanguagePicker()
+                LanguageStatus()
+            }
 
             Button(onClick = onDone, enabled = hasBt, modifier = Modifier.fillMaxWidth()) {
                 Text(if (hasBt) "Continue" else "Allow Bluetooth access to continue")

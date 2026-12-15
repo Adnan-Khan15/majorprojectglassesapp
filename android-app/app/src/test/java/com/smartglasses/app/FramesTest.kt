@@ -79,6 +79,27 @@ class FramesTest {
     }
 
     @Test
+    fun protocol08Numbers() {  // same numbers in test_core.cpp
+        assertEquals(0x14, Frames.CMD_CAPTURE_HIRES)
+        assertEquals(0x15, Frames.CMD_MENU)
+        assertEquals(0x16, Frames.CMD_MENU_LISTEN)
+        assertEquals(0x20, Frames.IMG_FLAG_HIRES)
+        assertEquals(7, Frames.STREAM_MENU)
+        assertEquals(4, Frames.MODE_HIRES)
+        assertArrayEquals(bytes(0x15, 1, 90), Frames.cmdMenu(true, 90))
+        assertEquals(0, Frames.cmdMenu(false)[1].toInt())
+        val taps = Frames.parseEvent(bytes(0x16, 0xE8, 0x03, 0, 0, Frames.MENU_PHASE_TAPS, 3)) as GlassesEvent.Menu
+        assertEquals(Frames.MENU_PHASE_TAPS, taps.phase)
+        assertEquals(3, taps.value)
+        assertNull(Frames.parseEvent(bytes(0x16, 0, 0, 0, 0, 1)))  // truncated
+        // FEAT_HIRES and FEAT_MENU are in the second feature byte; older firmware has neither.
+        val caps = bytes(2, 0, 8, 0, 0x0D, 0x0F, 0, 0, 0x80, 0x3E, 0x90, 0x01, 1, 1, 9, 60, 50, 0xF4, 0x01, 80, 0, 16, 0, 5, 0)
+        Frames.parseCaps(caps)!!.let { assertTrue(it.hasHires && it.hasMenu) }
+        caps[5] = 0x03
+        Frames.parseCaps(caps)!!.let { assertFalse(it.hasHires || it.hasMenu) }
+    }
+
+    @Test
     fun truncatedOrUnknownEventsAreSafe() {
         assertNull(Frames.parseEvent(bytes(0x07, 0, 0, 0, 0, 0x05)))       // truncated TOF
         assertTrue(Frames.parseEvent(bytes(0x7F, 0, 0, 0, 0)) is GlassesEvent.Unknown)

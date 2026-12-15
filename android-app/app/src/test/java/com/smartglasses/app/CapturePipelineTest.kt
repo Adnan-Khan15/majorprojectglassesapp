@@ -80,6 +80,19 @@ class CapturePipelineTest {
     }
 
     @Test
+    fun highResPhotoIsMarkedAllTheWay() {
+        fun header(id: Int, crc: Long) = Frames.packImageHeaderV2(Frames.ImageHeader(2, id, jpeg.size.toLong(), crc, 1600, 1200, Frames.IMG_FLAG_HIRES, null))
+        val s = assembler.onHeader(header(21, CRC32().apply { update(jpeg) }.value)).single() as CaptureEvent.Started
+        assertTrue(s.hires)
+        val done = chunks(jpeg).flatMap { assembler.onChunk(it) }.last() as CaptureEvent.Completed
+        assertTrue(done.hires)
+        assertEquals(1600 to 1200, done.width to done.height)
+        assembler.onHeader(header(22, 1))
+        assertTrue((assembler.abort("gone").single() as CaptureEvent.Failed).hires)
+        assertTrue(!(assembler.onHeader(v2Header(jpeg, 23)).single() as CaptureEvent.Started).hires)
+    }
+
+    @Test
     fun streamChunksIgnoredInIndicateMode() {
         assembler.onHeader(v2Header(jpeg, id = 14))
         assertTrue(assembler.onStreamChunk(0, ByteArray(10)).isEmpty())

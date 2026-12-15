@@ -80,6 +80,8 @@ class InteractionTimeline(
         val EXTRA_COLUMNS = listOf(
             "image_bytes", "transfer_kbps", "distance_mm", "tof_flags", "tof_samples", "tof_spread_mm",
             "engine", "question", "answer", "error",
+            // Reading: what was read and from which photo. lang_fallback: the model reply that had to be redone in English.
+            "read_kind", "read_photo", "read_ocr_ms", "lang_fallback",
         )
 
         val CSV_HEADER: String =

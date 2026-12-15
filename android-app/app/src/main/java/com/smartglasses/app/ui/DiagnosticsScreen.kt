@@ -41,6 +41,8 @@ import com.smartglasses.app.ble.GlassesLink
 import com.smartglasses.app.ble.ThroughputTest
 import com.smartglasses.app.ble.TofReading
 import com.smartglasses.app.glassesApp
+import com.smartglasses.app.lang.Lang
+import com.smartglasses.app.lang.Utterance
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -70,6 +72,8 @@ fun DiagnosticsScreen() {
         GlassesTools()
         TofTools()
         ProximityDiagnostics()
+        ReadingDiagnostics()
+        LanguageDiagnostics()
         MicTools()
         LinkTools()
         LatencyTools()
@@ -94,7 +98,7 @@ private fun GlassesTools() {
             }
             OutlinedButton(onClick = {
                 scope.launch {
-                    val r = app.speech.say("This is a test of the glasses speaker. A blue pen with Pentel written on it, about thirty five centimetres.")
+                    val r = app.speech.say(Utterance("This is a test of the glasses speaker. A blue pen with Pentel written on it, about thirty five centimetres.", Lang.EN))
                     result = "Spoken on ${r.where}" + (r.startedAfterMs?.let { ", audio after $it ms" } ?: "") + (r.error?.let { " · $it" } ?: "")
                 }
             }) { Text("Speak test sentence") }

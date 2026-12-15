@@ -2,7 +2,7 @@
 
 **Read this first if you are continuing the project.** It records what has been built, why it was built that way, what is verified and what isn't, and exactly what comes next. Keep it updated at the end of every milestone.
 
-*Last updated: 2026-12-15, v0.7.2 (app and firmware): hold-to-talk no longer ends at once, and ceiling + mic gain are sent on every connection (end of §10), **implemented, awaiting hardware verification**. Before that: Phase 4b on branch `kshant` (app 0.7.1, firmware 0.7.1): a critical prompt is now answered by voice, **implemented, awaiting hardware verification**. Phase 4 proximity mode (0.7.0, 2026-12-14): the same status. Before that: 2026-11-19, the first v0.6.0-test results (v0.6.1); all Phase 3 milestones (M0–M8, plus M3.1) are on branch `phase3`.*
+*Last updated: 2026-12-15, Phase 5 on branch `kshant` (app 0.8.0, firmware 0.8.0): text reading and English / Hindi / Marathi, **implemented, awaiting hardware verification** (§11). Before that, the same day: v0.7.2, hold-to-talk no longer ends at once, and ceiling + mic gain are sent on every connection (end of §10), the same status; Phase 4b on branch `kshant` (app 0.7.1, firmware 0.7.1): a critical prompt is now answered by voice, **implemented, awaiting hardware verification**. Phase 4 proximity mode (0.7.0, 2026-12-14): the same status. Before that: 2026-11-19, the first v0.6.0-test results (v0.6.1); all Phase 3 milestones (M0–M8, plus M3.1) are on branch `phase3`.*
 
 ---
 
@@ -16,9 +16,9 @@
 | Tester | The user's friend (another city) has the glasses, a **Samsung Galaxy S24 (Android 17)** and a PC. Amp: VIN 5V, GAIN and SD unconnected. He installs from the release page; results come back as screenshots |
 | Verified on hardware | **v0.4.0-test only (M0–M3), 2026-11-18.** Protocol v2 handshake; tap → photo + ToF → spoken sentence with distance; ToF overlap; live ToF; throughput 66.8 KB/s up / 48.5 KB/s down, 0 loss. Test tone audible but very quiet |
 | v0.6.0-test results (2026-11-19) | Tester: mic, tones, distance, throughput, tap and hold-to-talk all **work**. Problems: **speech on the glasses is too quiet** (tones are fine) and answers take **~8 s**. v0.6.1 adds speech loudness processing; latency CSV requested to find where the 8 s goes |
-| Not yet verified | **Phase 4 proximity mode (all of it, see §10)**, speech loudness fix (v0.6.1), ToF calibration, STT spike, TalkBack pass, R8 release build |
+| Not yet verified | **Phase 5 text reading and languages (all of it, see §11)**, **Phase 4 proximity mode (all of it, see §10)**, speech loudness fix (v0.6.1), ToF calibration, STT spike, TalkBack pass, R8 release build |
 | Phase 4 branch | `kshant` (work for Phase 4 happens here; never pushed to `main`). Hardware tests by Tanish: [`PROXIMITY_TEST_TANISH.md`](PROXIMITY_TEST_TANISH.md) |
-| Automated tests | 103 Android unit tests, 33 firmware native tests, 5 Python tests, all passing (2026-12-15, Windows 11, JDK 17). The offline APKs are checked for network permissions by `scripts/check-apk-permissions.sh` (pass) |
+| Automated tests | 195 Android unit tests, 38 firmware native tests, 5 Python tests, all passing (2026-12-15, Windows 11, JDK 17). The offline APKs are checked for network permissions by `scripts/check-apk-permissions.sh` (pass) |
 
 **Status words:**
 - *Done (host-tested)*: built and covered by tests that run on a computer.
@@ -404,3 +404,51 @@ The full list is in [`TOF_TEST_PROTOCOL.md`](TOF_TEST_PROTOCOL.md), "Proximity m
 - **Hold-to-talk ended at once (tester's serial log, 0.7.1).** `pollButton()` read `now`, the hold handler then set `recordStartMs` to a later `millis()`, and `now - recordStartMs` underflowed, so the 10 s cap fired in the same loop. The simulated hold (`h`) skips that code. Fixed with a fresh `millis()` and `elapsed_ms()`, which is 0 when the start is later than `now`.
 - **Same pattern elsewhere:** the beeper's re-prompt cooldown (a reading queued before a prompt ended could skip the 10 s) and the downlink throughput test's idle check (the last frame's time is set by the Bluetooth task). Both fixed. The mic, speaker, ToF and prompt-phase timers were checked and can't hit it.
 - **Ceiling and mic gain:** both are saved in the app and sent on every connection, so flashing the merged .bin no longer loses them. Mic gain is new in Settings (default 1.0x). The ceiling is now a slider with a maximum of 70 % (default still 50 %): calculated as about 0.8 W into 8 Ω at the amp's 9 dB gain, not measured. A saved 100 % from an older app becomes 70 %.
+
+---
+
+## 11. Phase 5: text reading + preferred language (branch `kshant`, app 0.8.0, firmware 0.8.0)
+
+**Status: implemented, awaiting hardware verification.** Nothing below has run on the glasses or been tried on a real label. Plan, the owner's decisions and the original request: [`PHASE5_PLAN.md`](PHASE5_PLAN.md). Tests for Tanish: [`READING_TEST_TANISH.md`](READING_TEST_TANISH.md) (`HARDWARE_TESTS.md` R.1-R.12).
+
+### What it does
+- **Tap:** OCR runs first. Medicine label -> package, name, strength, form, expiry. Prescription -> doctor, date, medicines with schedules. Letter, bill, page -> what it is and the first lines. Otherwise the normal description. No new gestures.
+- **Hold:** read / read all / what medicine / expiry / dose / change language, in English, Hindi and Marathi. Other questions go to Gemma as before.
+- **High-res photo:** always for medicines and prescriptions, and when print is too small or uncertain. "Reading…" is spoken, then one photo (UXGA, falling back to SXGA).
+- **Language:** English / Hindi / Marathi for phrases, speech recognition, voice and Gemma. Asked on the glasses at the first connection; also in the setup wizard, Settings and by voice.
+
+### How it's built
+| Part | Where | Tested by |
+|---|---|---|
+| Every fixed phrase, three languages side by side | `lang/Phrases.kt`; review list [`PHRASES_REVIEW.md`](PHRASES_REVIEW.md) (generated) | `PhrasesTest` |
+| Which language each part can really use (voice, recognition, Gemma) | `lang/Languages.kt` | hardware only |
+| Language question | `assistant/LanguageMenu.kt` (`LanguageDialog` is pure), firmware `menu_mode.c` | `LanguageTest`, native tests |
+| Two recognisers, merge, reading order | `reading/OcrEngine.kt`, `OcrPage.kt` | `OcrPageTest` (pure part) |
+| Page kind, framing advice | `reading/TextClassifier.kt` | `OcrPageTest` |
+| Medicine fields, dates, number guard | `reading/MedicineParser.kt`, `Numbers.kt` | `MedicineTest` (incl. 4000 random labels) |
+| Prescriptions and the fixed dosage table | `reading/PrescriptionParser.kt` | `PrescriptionTest` |
+| What is spoken from print | `reading/ReadingComposer.kt` (pure), `Reader.kt` (photo, high-res, Gemma's two small jobs) | the tests above |
+| Spoken requests | `reading/ReadIntent.kt` | `IntentTest` |
+| Transcript and Gemma in parallel, who answers | `assistant/QuestionRouter.kt` | `QuestionRouterTest` |
+| Dosing content in Gemma's answers | `reading/DosingText.kt`, `SpokenGuard.modelAnswer` | `DosingGuardTest` |
+| High-res capture | firmware `camera.cpp`, `jpeg_size.c` | size reader: native; the rest hardware only |
+| Protocol (still v2, capability-flagged): `CMD_CAPTURE_HIRES` 0x14, `CMD_MENU` 0x15, `CMD_MENU_LISTEN` 0x16, `EVT_MENU` 0x16, `STREAM_MENU` 7, `MODE_HIRES` 4, `IMG_FLAG_HIRES` 0x20, `FEAT_HIRES` 0x400, `FEAT_MENU` 0x800 | `glasses_frames.h` and `Frames.kt` | `test_core.cpp`, `FramesTest` |
+
+### Safety rules for medicines
+- A number, unit or date is only spoken if it is literally in the OCR text (`SpokenGuard`), checked again in the composer whatever the parser or the model said.
+- The guard can't notice a misread (2.5 read as 25). So both recognisers must agree on a strength, schedule or direction ("Strict dose check", on by default). Every comparison is in Diagnostics and History.
+- Strengths are all or nothing: if one stays doubtful, none is spoken.
+- Look-alikes are corrected only for O/0 and l, I, |/1 and only inside a number. S/5 and B/8 never.
+- Dose questions never reach the wearer from Gemma, even if Gemma is first. **Every answer and description from Gemma passes `SpokenGuard.modelAnswer` before it is spoken**: if it contains dosing content in any of the three languages (`DosingText`: an amount with a medicine unit, "times a day", "every N hours", "take N", dose words; digits and number words), the wearer hears "I can't give dosing advice. Hold and say 'read this'…" in their own language instead. With a medicine in view any number that isn't printed on it sends the question to the reader.
+- Gemma contributes only the package's colour and kind (from a fixed word list) and a missing name or form that is letter for letter in the OCR text.
+- The "never say it's safe" and "no distances from the model" rules now also cover Hindi and Marathi.
+
+### Known limits
+- Thresholds in `ReadingLimits` (print size, confidence, sharpness) are starting values, not tuned on real photos.
+- Printed text only. Handwriting is recognised by low confidence, which is a guess.
+- Both recognisers could make the same mistake; then a wrong strength would be spoken.
+- The dosing check on Gemma's answers is a word pattern. It is strict on purpose, so it also refuses harmless answers that name an amount ("a 500 ml bottle", "a 500 g packet", "one tablet on the table"). Advice worded without any amount, frequency or dose word ("yes, that's fine") can still pass.
+- Ordinary questions don't wait for the transcript. If Gemma answers first and mishears a dose question, the check above stops a dose, but the wearer isn't sent to the label automatically.
+- A button press during a photo transfer may be missed; a high-res transfer is longer than a VGA one.
+- Offline Hindi / Marathi recognition and voices depend on the phone; the app checks at run time.
+- The Hindi and Marathi wording has not been checked by a native speaker.

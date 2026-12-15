@@ -15,14 +15,14 @@ cd android-app && ./gradlew testOfflineDebugUnitTest assembleOfflineDebug   # fl
 scripts/check-apk-permissions.sh   # the offline APKs must have no network permission
 # Firmware (needs `pip install platformio`)
 cd esp32-firmware && pio run            # build for the board
-cd esp32-firmware && pio test -e native # host tests of lib/glasses_core (ADPCM, CRC32, ToF filter, frames, proximity, button gestures)
+cd esp32-firmware && pio test -e native # host tests of lib/glasses_core (ADPCM, CRC32, ToF filter, frames, proximity, button gestures, language menu)
 ```
 
 ## Rules for working in this repo
 - **Evidence rule.** Anything that touches the board, speaker, mic, BLE radio, or phone GPU is "implemented, awaiting hardware verification" until the user runs the steps in `docs/HARDWARE_TESTS.md`. Never state a measurement that wasn't taken, and never present a guessed root cause as fact (e.g. why 512-byte BLE chunks stalled, or the one-off black 3.6 KB image).
 - **The BLE contract has two copies**: `esp32-firmware/include/glasses_protocol.h` and `android-app/.../ble/GlassesProtocol.kt`. Change both together.
 - **A tap must keep working** at every commit: button → photo + distance → spoken description.
-- **Button map (firmware 0.7.1):** single tap = describe (decided after the multi-tap window, default 400 ms); hold = question; triple tap = proximity mode on/off (always, even during a prompt); single tap during a critical proximity prompt = yes (SHOW); double tap = nothing. Gestures are classified in `lib/glasses_core/src/button_seq.c` (host-tested).
+- **Button map (since firmware 0.7.1):** single tap = describe (decided after the multi-tap window, default 400 ms); hold = question; triple tap = proximity mode on/off (always, even during a prompt); single tap during a critical proximity prompt = yes (SHOW); double tap = nothing. While the language menu is on (0.8.0), 1 / 2 / 3 taps only select a language and hold does nothing. Gestures are classified in `lib/glasses_core/src/button_seq.c` (host-tested).
 - **Arduino IDE sketch is generated.** `esp32-firmware/arduino/SmartGlasses/` is written by `scripts/make_arduino_sketch.py` from `src/`, `include/` and `lib/glasses_core/`. Never edit it by hand; after any firmware change re-run the script (`scripts/tests/test_arduino_sketch.py` fails otherwise).
 - **The model is never bundled.** `ai/ModelStore` imports/verifies it (manifest: `app/src/main/assets/model-manifest.json`).
 - **Never commit** model files (`*.litertlm`), keystores, or `local.properties`.
@@ -39,7 +39,7 @@ cd esp32-firmware && pio test -e native # host tests of lib/glasses_core (ADPCM,
 | Camera | onboard, pin map in `esp32-firmware/reference/hardware_bringup.ino` |
 
 ## Where things live (Phase 3)
-- Spoken text is built ONLY in `ai/AnswerComposer` (distance + safety rules; unit-tested). Never let model output reach speech unfiltered.
+- Spoken text is built ONLY in `ai/AnswerComposer` (descriptions, answers, distance + safety rules) and `reading/ReadingComposer` (printed text). All fixed wording is in `lang/Phrases.kt`, in three languages; after changing a phrase run `UPDATE_PHRASES=1 ./gradlew testOfflineDebugUnitTest --tests '*PhrasesTest*'` to rewrite `docs/PHRASES_REVIEW.md`. Never let model output reach speech unfiltered.
 - One pipeline: `assistant/AssistantSession` (tap, glasses question, phone-mic question). Speech goes out through `speech/SpeechOutput`.
 - Audio on the link: 16 kHz IMA ADPCM, 400-sample frames, encoder state in each 8-byte header; downlink paced by EVT_CREDITS.
 - Settings: `settings/AppSettings` (phone) and `src/settings.cpp` (NVS on the board); the phone pushes its values once per connection (`AppSettings.connectCommands`). The ceiling never goes above `AppSettings.MAX_CEILING` (1 W speaker).
@@ -52,3 +52,11 @@ cd esp32-firmware && pio test -e native # host tests of lib/glasses_core (ADPCM,
 - Audio priority: speech > critical alert > beeps. Beeps pause while speech plays, the button is down, or the mic records, and from a critical siren until its listen window closes.
 - **Critical prompt (0.7.1):** siren → phone asks (`AnswerComposer.CRITICAL_PROMPT`) → phone sends `CMD_PROX_ASKED` once the question has finished (glasses or phone speaker) → board waits for a silent speaker, plays Listening, streams `STREAM_PROX_ANSWER` for `listen_s` → phone recognises it (`SceneDescriber.transcribe`, `ai/YesNoMatcher`) → `CMD_PROX_ANSWER` → the **board** decides and reports `EVT_PROX_ALERT`. The question contains a yes word, so the mic must never open while it plays. Other phone speech is held meanwhile (`SpeechOutput.hold`).
 - Phone: `assistant/ProximityTracker` (pure, tested) + `ProximityMonitor` (card, vibration, TalkBack, prompt speech, History). Wording in `AnswerComposer`.
+
+## Text reading and language (Phase 5)
+- **Nothing about a medicine may be spoken that isn't printed.** `reading/SpokenGuard` checks every number, unit and date against the OCR text, both recognisers must agree on strengths (`strictDoseCheck`), and one doubtful strength silences all of them. Don't loosen this without a test; never correct S/5 or B/8.
+- **Dose questions are never answered by Gemma**, even if it finishes first: `assistant/QuestionRouter` (pure, tested). The phone's speech recognition runs in parallel with Gemma; ordinary questions don't wait for it. Everything Gemma says goes through `SpokenGuard.modelAnswer` (`AssistantSession.modelSays`), which replaces dosing content (`reading/DosingText`, three languages) with a fixed phrase; never speak model text around it.
+- Dosage shorthand comes from the fixed table `DosageCodes`, no model. Printed text is never translated and is read in the voice of its own script (`Utterance` = parts, one voice each).
+- `reading/Reader` runs OCR (Latin + Devanagari), asks for at most ONE high-res photo (`CMD_CAPTURE_HIRES`; always for medicines and prescriptions), then the pure parsers. The camera must always return to VGA.
+- The language is stored on the phone (`AppSettings.language`). `lang/Languages` says what each part can really do; a missing voice or recogniser falls back to English. English commands always work.
+- Gemma's Hindi / Marathi output is checked (`OutputLanguage`) and redone in English if it's wrong. Safety filters in `AnswerComposer` must cover all three languages.

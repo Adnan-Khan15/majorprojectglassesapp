@@ -54,7 +54,8 @@ class MicStreamAssembler(private val maxSamples: Int = 16000 * 12) {
 
 /**
  * Listens for the glasses' mic streams: hold-to-talk questions (stream 1) go to the
- * [onQuestion] callbacks, the answer to a critical prompt (stream 6) to [onAnswer];
+ * [onQuestion] callbacks, the answer to a critical prompt (stream 6) to [onAnswer], the answer
+ * to the language question (stream 7) to [onMenu];
  * Diagnostics mic tests (stream 4) appear in [micTest].
  */
 class GlassesMicReceiver(
@@ -63,6 +64,7 @@ class GlassesMicReceiver(
     private val onQuestionStarted: () -> Unit,
     private val onQuestion: (ShortArray?) -> Unit,
     private val onAnswer: (ShortArray?) -> Unit,
+    private val onMenu: (ShortArray?) -> Unit,
 ) {
     private val question = MicStreamAssembler()
     private val test = MicStreamAssembler()
@@ -70,6 +72,7 @@ class GlassesMicReceiver(
     private var finishJob: Job? = null
     private val answer = MicStreamAssembler()
     private var answerOpen = false
+    private val menu = MicStreamAssembler()
 
     private val _micTest = MutableStateFlow<ShortArray?>(null)
     /** Latest Diagnostics mic-test recording (16 kHz), for playback on the phone. */
@@ -82,6 +85,7 @@ class GlassesMicReceiver(
                 when (h.stream) {
                     Frames.STREAM_QUESTION -> if (question.add(h, data)) finishQuestion()
                     Frames.STREAM_PROX_ANSWER -> answer.add(h, data)
+                    Frames.STREAM_MENU -> menu.add(h, data)
                     Frames.STREAM_MIC_TEST -> if (test.add(h, data)) _micTest.value = test.pcm()
                 }
             }
@@ -98,6 +102,11 @@ class GlassesMicReceiver(
                     e is GlassesEvent.RecordStart && e.stream == Frames.STREAM_PROX_ANSWER -> { answer.reset(); answerOpen = true }
                     e is GlassesEvent.RecordStop && e.stream == Frames.STREAM_PROX_ANSWER ->
                         scope.launch { if (!answer.ended) delay(300); finishAnswer(cancelled = e.reason == RECORD_CANCELLED) }
+                    e is GlassesEvent.RecordStart && e.stream == Frames.STREAM_MENU -> menu.reset()
+                    e is GlassesEvent.RecordStop && e.stream == Frames.STREAM_MENU -> scope.launch {
+                        if (!menu.ended) delay(300)
+                        onMenu(menu.pcm().takeIf { it.isNotEmpty() && e.reason != RECORD_CANCELLED })
+                    }
                     // If the END frame was lost, RECORD_STOP still closes the recording (after a short grace period).
                     e is GlassesEvent.RecordStop && e.stream == Frames.STREAM_QUESTION -> {
                         finishJob?.cancel()

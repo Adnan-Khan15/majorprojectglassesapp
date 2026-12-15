@@ -13,8 +13,8 @@ android {
         // Android 12+: runtime BLUETOOTH_SCAN/CONNECT, no location permission needed.
         minSdk = 31
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.7.2"
+        versionCode = 12
+        versionName = "0.8.0"
         // LiteRT-LM ships arm64 native code; every phone this targets is arm64.
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -69,6 +69,9 @@ dependencies {
     // On-device AI: Gemma 4 E2B via LiteRT-LM, ML Kit OCR + image labelling (bundled models)
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.17.1")
     implementation("com.google.mlkit:text-recognition:16.0.1")
+    // Reading (0.8.0): Devanagari print and English / Hindi / Marathi tagging, both bundled (offline)
+    implementation("com.google.mlkit:text-recognition-devanagari:16.0.1")
+    implementation("com.google.mlkit:language-id:17.0.6")
     implementation("com.google.mlkit:image-labeling:17.0.9")
 
     // Nordic BLE central library + coroutine extensions

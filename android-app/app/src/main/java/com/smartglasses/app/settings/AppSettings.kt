@@ -2,6 +2,7 @@ package com.smartglasses.app.settings
 
 import android.content.SharedPreferences
 import com.smartglasses.app.ble.Frames
+import com.smartglasses.app.lang.Lang
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -66,6 +67,24 @@ class AppSettings(private val prefs: SharedPreferences) {
     val sttEngine = enum("stt_engine", SttEngine.GEMMA_AUDIO)
     /** The camera is mounted on its side on the glasses: photos arrive rotated 90° anticlockwise. */
     val cameraRotation = enum("camera_rotation", CameraRotation.CW_90)
+
+    // ---- Language (lives on the phone; the glasses only play audio) ----
+    val language = enum("language", Lang.EN)
+    /** False until a language was picked (by voice, taps or in the app): then the glasses ask. */
+    val languageChosen = bool("language_chosen", false)
+    private val descriptionsHindi = bool("descriptions_hi", true)
+    private val descriptionsMarathi = bool("descriptions_mr", true)
+    private val descriptionsEnglish = bool("descriptions_en", true)
+    /** "Descriptions in my language (experimental)", one switch per language. */
+    fun descriptionsIn(l: Lang) = when (l) { Lang.EN -> descriptionsEnglish; Lang.HI -> descriptionsHindi; Lang.MR -> descriptionsMarathi }
+    /** Languages whose "voice / recognition missing" note was already spoken. */
+    fun missingNoteSpoken(l: Lang) = bool("missing_note_${l.code}", false)
+
+    // ---- Reading (OCR) ----
+    /** A tap on a label, prescription or page reads it. Off: a tap always describes; asking still reads. */
+    val readingSummary = bool("reading_summary", true)
+    /** A medicine strength is only spoken if both text recognisers read the same one. */
+    val strictDoseCheck = bool("strict_dose_check", true)
 
     // ---- Proximity beeper (pushed to the glasses once per connection; they store them in NVS).
     // The on/off state is NOT here: the glasses own it (always off at boot).

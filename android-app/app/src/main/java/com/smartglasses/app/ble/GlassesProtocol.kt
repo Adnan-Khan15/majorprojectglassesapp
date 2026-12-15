@@ -30,4 +30,7 @@ object GlassesProtocol {
     const val FEAT_PROXIMITY = Frames.FEAT_PROXIMITY
     /** Firmware 0.7.1+: a critical prompt listens for a spoken yes / no. */
     const val FEAT_PROX_VOICE = Frames.FEAT_PROX_VOICE
+    /** Firmware 0.8.0+: one high-res photo on request, and the language menu. */
+    const val FEAT_HIRES = Frames.FEAT_HIRES
+    const val FEAT_MENU = Frames.FEAT_MENU
 }

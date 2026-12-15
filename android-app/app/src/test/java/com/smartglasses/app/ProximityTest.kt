@@ -93,7 +93,7 @@ class ProximityTest {
 
     @Test
     fun proximityWording() {
-        assertEquals("Something very close. Want to know what it is?", AnswerComposer.CRITICAL_PROMPT)
+        assertEquals("Something very close. Want to know what it is?", AnswerComposer.criticalPrompt())
         assertEquals("Proximity on.", AnswerComposer.proximityToggled(true))
         assertEquals("Proximity off.", AnswerComposer.proximityToggled(false))
         assertEquals("Object very close, about 20 centimetres.", AnswerComposer.criticalAlertText(210))
@@ -150,7 +150,7 @@ class ProximityTest {
         val fx = t.onEvent(alert(Frames.PROX_ALERT_PROMPT), 1234)
         assertTrue(ProximityEffect.Vibrate in fx)
         assertTrue(ProximityEffect.Announce("Object very close, about 20 centimetres.") in fx)
-        assertTrue(ProximityEffect.Ask(t.ui.alert!!.id, AnswerComposer.CRITICAL_PROMPT) in fx)
+        assertTrue(ProximityEffect.Ask(t.ui.alert!!.id, AnswerComposer.criticalPrompt()) in fx)
         assertEquals(ProximityAlert.Status.WAITING, t.ui.alert!!.status)
         assertEquals(1234L, t.ui.alert!!.atWallMs)
     }

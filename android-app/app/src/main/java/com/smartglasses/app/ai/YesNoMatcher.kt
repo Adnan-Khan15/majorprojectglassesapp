@@ -12,11 +12,12 @@ object YesNoMatcher {
     /** The recogniser may write Hindi / Marathi in either script, so those words are listed in both. */
     val YES = listOf(
         "yes", "yeah", "yep", "ok", "okay", "sure", "show", "what", "what is it", "describe",
-        "haan", "ha", "ho", "हाँ", "हां", "हा", "हो",
+        "haan", "ha", "ho", "हाँ", "हां", "हा", "हो", "जी", "होय",
+        "यस", "येस", "ओके", "ठीक है",  // English, as Hindi / Marathi recognition writes it
     )
     val NO = listOf(
         "no", "nope", "ignore", "leave it",
-        "nahi", "nako", "नहीं", "नही", "नाही", "नको",
+        "nahi", "nako", "नहीं", "नही", "नाही", "नको", "मत", "नो",
     )
 
     private val SEPARATORS = Regex("""[^\p{L}\p{M}\p{N}]+""")

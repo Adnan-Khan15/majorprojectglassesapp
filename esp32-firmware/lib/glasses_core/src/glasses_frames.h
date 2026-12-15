@@ -25,6 +25,7 @@ extern "C" {
 #define IMG_FLAG_RESEND   0x04   // resent after RESEND_IMAGE
 #define IMG_FLAG_NOTIFY   0x08   // chunks follow as AUDIO_UP notifications, stream STREAM_IMAGE (not IMAGE_DATA)
 #define IMG_FLAG_PROXIMITY 0x10  // SHOW photo answering a critical proximity prompt (described like a tap)
+#define IMG_FLAG_HIRES 0x20      // the high-res photo asked for with CMD_CAPTURE_HIRES (continues the same interaction)
 typedef struct {
     uint8_t version;   // 2
     uint8_t flags;
@@ -46,6 +47,7 @@ typedef struct {
 #define STREAM_MIC_TEST   4   // up: Diagnostics record-and-play-back
 #define STREAM_IMAGE      5   // up: photo chunks in fast (notify) mode, codec RAW
 #define STREAM_PROX_ANSWER 6  // up: mic audio of a critical prompt's listen window ("yes" / "no")
+#define STREAM_MENU 7         // up: mic audio of the language menu's listen window
 typedef struct {
     uint8_t stream;
     uint8_t flags;
@@ -80,6 +82,8 @@ enum {
     EVT_PROX_ALERT = 0x13,       // u8 phase (PROX_ALERT_*), u16 filtered distance mm
     EVT_TOF_FAULT = 0x14,        // u8 state (1 fault, 0 recovered), u16 consecutive failures, u16 re-inits so far
     EVT_PROX_ZONE = 0x15,        // u8 zone (0 clear .. 4 critical), u16 filtered mm (8190 = no target), i16 closing speed mm/s
+    // Language menu (FEAT_MENU):
+    EVT_MENU = 0x16,             // u8 phase (MENU_PHASE_*), u8 value
 };
 #define PROX_SRC_BOOT 0
 #define PROX_SRC_TRIPLE_TAP 1
@@ -93,11 +97,15 @@ enum {
 #define PROX_ALERT_CANCELLED 4
 #define PROX_ALERT_IGNORED_VOICE 5   // said no
 #define PROX_ALERT_NO_ANSWER 6       // silence, nothing recognised, or recognition failed
+#define MENU_PHASE_OPEN 0    // the button now selects; value 0
+#define MENU_PHASE_TAPS 1    // value = 1, 2 or 3 taps
+#define MENU_PHASE_ENDED 2   // value = menu_end_t (1 phone, 2 timeout, 4 critical alert)
 #define TOF_LIVE_IMAGE_ID 0xFFFF
 #define MODE_TAP 0
 #define MODE_QUESTION 1
 #define MODE_PHONE 2
 #define MODE_PROXIMITY 3   // SHOW (said yes, or a tap) during a critical prompt
+#define MODE_HIRES 4       // EVT_PHOTO_CAPTURED only: the photo for CMD_CAPTURE_HIRES
 
 // Error codes (EVT_ERROR)
 enum {
@@ -127,6 +135,12 @@ enum {
     // Critical prompt (FEAT_PROX_VOICE):
     CMD_PROX_ASKED = 0x12,       // -: the spoken question has finished (on the glasses or the phone); open the mic
     CMD_PROX_ANSWER = 0x13,      // u8: 0 nothing recognised, 1 yes, 2 no (prox_answer_t)
+    // Reading (FEAT_HIRES): one photo at the largest size that works, then back to VGA. Comes with
+    // IMG_FLAG_HIRES and no ToF event. ERR_BUSY (button in use) or ERR_CAMERA if it can't be taken.
+    CMD_CAPTURE_HIRES = 0x14,    // -
+    // Language menu (FEAT_MENU):
+    CMD_MENU = 0x15,             // u8 on, u8 timeout_s (1-120). Answered with EVT_MENU
+    CMD_MENU_LISTEN = 0x16,      // u8 seconds (1-8): open the mic once the speaker is silent (STREAM_MENU)
 };
 enum {
     PARAM_HOLD_MS = 1, PARAM_TOF_SAMPLES = 2, PARAM_MIC_GAIN_X10 = 3, PARAM_CEILING = 4,
@@ -160,6 +174,8 @@ typedef struct {
 #define FEAT_HOLD_TO_TALK 0x80   // tap/hold button + STREAM_QUESTION mic audio
 #define FEAT_PROXIMITY 0x100     // proximity beeper: CMD_PROXIMITY / CMD_PROX_CONFIG, EVT_PROX_* / EVT_TOF_FAULT
 #define FEAT_PROX_VOICE 0x200    // critical prompt listens for yes / no: STREAM_PROX_ANSWER, CMD_PROX_ASKED / CMD_PROX_ANSWER
+#define FEAT_HIRES 0x400         // CMD_CAPTURE_HIRES
+#define FEAT_MENU 0x800          // CMD_MENU / CMD_MENU_LISTEN, EVT_MENU, STREAM_MENU
 #define TOF_TYPE_NONE 0
 #define TOF_TYPE_VL53L0X 1
 typedef struct {

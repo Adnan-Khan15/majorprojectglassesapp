@@ -9,6 +9,7 @@ import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
+import com.smartglasses.app.lang.Lang
 import com.smartglasses.app.settings.AnswerLength
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Dispatchers
@@ -87,8 +88,16 @@ class GemmaVision(private val cacheDir: File) {
         }
 
     /** Tap mode: a short noun phrase for the main object. */
-    suspend fun describe(jpeg: ByteArray, ocrHint: String?, onFirstOutput: () -> Unit = {}): String =
-        run(DESCRIBE_SYSTEM, Contents.of(Content.ImageBytes(jpeg), Content.Text(Prompts.describe(ocrHint))), 48, onFirstOutput)
+    suspend fun describe(jpeg: ByteArray, ocrHint: String?, lang: Lang = Lang.EN, onFirstOutput: () -> Unit = {}): String =
+        run(DESCRIBE_SYSTEM, Contents.of(Content.ImageBytes(jpeg), Content.Text(Prompts.describe(ocrHint, lang))), if (lang == Lang.EN) 48 else 96, onFirstOutput)
+
+    /** Medicine labels: only the package's colour and kind. */
+    suspend fun describePackage(jpeg: ByteArray): String =
+        run(DESCRIBE_SYSTEM, Contents.of(Content.ImageBytes(jpeg), Content.Text(Prompts.PACKAGE)), 24, {})
+
+    /** Text only: finds the name and form in OCR text. */
+    suspend fun fillMedicine(ocrText: String): String =
+        run("You copy words from text exactly. You never add anything.", Contents.of(Content.Text(Prompts.fillMedicine(ocrText))), 64, {})
 
     /**
      * Question mode: answers a question about the photo with the JSON contract in
@@ -100,6 +109,7 @@ class GemmaVision(private val cacheDir: File) {
         questionText: String?,
         ocrHint: String?,
         length: AnswerLength,
+        lang: Lang = Lang.EN,
         onFirstOutput: () -> Unit = {},
     ): String {
         require(wav != null || questionText != null) { "no question" }
@@ -107,9 +117,9 @@ class GemmaVision(private val cacheDir: File) {
         val parts = buildList {
             add(Content.ImageBytes(jpeg))
             if (wav != null) add(Content.AudioBytes(wav))
-            add(Content.Text(Prompts.questionJson(questionText, ocrHint, length)))
+            add(Content.Text(Prompts.questionJson(questionText, ocrHint, length, lang)))
         }
-        return run(Prompts.QUESTION_SYSTEM, Contents.of(*parts.toTypedArray()), 128, onFirstOutput)
+        return run(Prompts.QUESTION_SYSTEM, Contents.of(*parts.toTypedArray()), if (lang == Lang.EN) 128 else 256, onFirstOutput)
     }
 
     /** STT spike: transcription only. */
@@ -138,11 +148,23 @@ class GemmaVision(private val cacheDir: File) {
 
 /** All prompt text in one place (pure, so tests can check what the model is told). */
 object Prompts {
-    fun describe(ocrHint: String?) = buildString {
+    const val PACKAGE = "What kind of medicine package is in this photo and what is its main colour? " +
+        "Answer with one short phrase using only: a colour, then one of box, strip, bottle, tube, packet. Example: \"a white box\". Do not write anything that is printed on it."
+
+    fun fillMedicine(ocrText: String) = "Text read from a medicine label:\n\"\"\"\n${ocrText.take(800)}\n\"\"\"\n" +
+        "Reply with ONLY one JSON object: {\"name\": the medicine's name copied exactly from the text, \"form\": one of tablet, capsule, syrup, cream, ointment, gel, drops, injection copied exactly from the text}. " +
+        "Use \"\" for anything that is not in the text. No numbers."
+
+    private fun inLanguage(lang: Lang) = "${lang.english} (${lang.native}), in Devanagari script; brand names may stay in English letters"
+
+    fun describe(ocrHint: String?, lang: Lang = Lang.EN) = buildString {
         append("What is the main object in the centre of this photo? ")
         append("Answer with ONE short noun phrase of at most 12 words: its colour, what it is, ")
         append("and any brand name or words printed on it. ")
-        append("Example answers: \"a blue pen with Pentel written on it\", \"a red Coca-Cola can\", \"a white ceramic mug\". ")
+        if (lang != Lang.EN) {
+            append("Write the answer in ${inLanguage(lang)}. Example answer: ")
+            append(if (lang == Lang.HI) "\"एक नीला पेन जिस पर Pentel लिखा है\". " else "\"एक निळा पेन ज्यावर Pentel लिहिलं आहे\". ")
+        } else append("Example answers: \"a blue pen with Pentel written on it\", \"a red Coca-Cola can\", \"a white ceramic mug\". ")
         append("Do not add anything else.")
         appendOcr(ocrHint)
     }
@@ -154,19 +176,22 @@ object Prompts {
             "2) If the thing they ask about is not clearly visible, say you can't see it. Never guess. " +
             "3) Never state distances, sizes or measurements in numbers; a separate sensor does that. " +
             "4) Describe where things are as left, right, ahead, up or down, and on a table, floor or shelf when visible. " +
-            "5) Read printed text exactly when asked what something says."
+            "5) Read printed text exactly when asked what something says. " +
+            "6) Never say how much of a medicine to take or when; say you can't give dosing advice."
 
-    fun questionJson(questionText: String?, ocrHint: String?, length: AnswerLength) = buildString {
+    fun questionJson(questionText: String?, ocrHint: String?, length: AnswerLength, lang: Lang = Lang.EN) = buildString {
         if (questionText != null) append("The question is: \"${questionText.take(300)}\"\n")
         else append("The question is spoken in the audio.\n")
         append("Reply with ONLY one JSON object, no other text, with exactly these keys:\n")
         append("{\"heard\": the question exactly as asked, ")
         append("\"target\": the thing they are looking for or asking about (empty if none), ")
+        if (lang != Lang.EN) append("written in ${lang.english}, ")
         append("\"found\": \"yes\" or \"no\" or \"unsure\", ")
         append("\"position\": where the target is in the photo, one of \"top-left\",\"top\",\"top-right\",\"left\",\"center\",\"right\",\"bottom-left\",\"bottom\",\"bottom-right\", or \"\" if not found, ")
         append("\"answer\": the spoken reply, ")
         append(if (length == AnswerLength.BRIEF) "at most two short sentences" else "at most four sentences")
         append(", with no numbers for distance, ")
+        if (lang != Lang.EN) append("written in ${inLanguage(lang)}, ")
         append("\"confidence\": \"high\" or \"medium\" or \"low\"}")
         appendOcr(ocrHint)
     }

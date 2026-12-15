@@ -27,7 +27,7 @@ class GlassesSpeaker(private val link: GlassesLink) {
      * Returns the phone time (elapsedRealtime) when the glasses reported audio started.
      * With [toEnd], returns only once they report it finished (or was stopped).
      */
-    suspend fun play(pcm16k: ShortArray, toEnd: Boolean = false): Long = coroutineScope {
+    suspend fun play(pcm16k: ShortArray, toEnd: Boolean = false, onStarted: (Long) -> Unit = {}): Long = coroutineScope {
         val caps = link.caps.value ?: error("glasses not connected")
         check(caps.hasSpeechStream) { "these glasses' firmware can't play speech (update it)" }
         val frames = SpeechFramer.frames(pcm16k)
@@ -39,7 +39,7 @@ class GlassesSpeaker(private val link: GlassesLink) {
             link.events.collect { e ->
                 when {
                     e is GlassesEvent.Credits && e.stream == Frames.STREAM_SPEECH -> { window.grant(e.allowedSeq); allowedFlow.value = window.allowed }
-                    e is GlassesEvent.PlayStarted && e.stream == Frames.STREAM_SPEECH -> playStarted.complete(SystemClock.elapsedRealtime())
+                    e is GlassesEvent.PlayStarted && e.stream == Frames.STREAM_SPEECH -> SystemClock.elapsedRealtime().let { if (playStarted.complete(it)) onStarted(it) }
                     e is GlassesEvent.PlayDone && e.stream == Frames.STREAM_SPEECH ->
                         if (playStarted.isCompleted) playEnded.complete(Unit)
                         else playStarted.completeExceptionally(IllegalStateException("glasses stopped before playing"))

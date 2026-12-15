@@ -13,6 +13,7 @@
 #include "glasses_frames.h"
 #include "glasses_protocol.h"
 #include "ima_adpcm.h"
+#include "menu_mode.h"
 #include "ble_link.h"
 #include "mic.h"
 #include "pins.h"
@@ -39,7 +40,7 @@ static void sendCaps() {
     c.fw_major = FW_MAJOR; c.fw_minor = FW_MINOR; c.fw_patch = FW_PATCH;
     c.features = (camera::ok() ? FEAT_CAMERA : 0) | (tof::ok() ? FEAT_TOF : 0) | (speaker::ok() ? FEAT_SPEAKER : 0) |
                  (mic::ok() ? FEAT_MIC : 0) | (psramFound() ? FEAT_PSRAM : 0) | FEAT_IMG_NOTIFY | (speaker::ok() ? FEAT_SPEECH_STREAM : 0) | (mic::ok() ? FEAT_HOLD_TO_TALK : 0) |
-                 FEAT_PROXIMITY | (mic::ok() ? FEAT_PROX_VOICE : 0);
+                 FEAT_PROXIMITY | (mic::ok() ? FEAT_PROX_VOICE : 0) | (camera::hiresAvailable() ? FEAT_HIRES : 0) | FEAT_MENU;
     c.audio_rate = speaker::SAMPLE_RATE;
     c.samples_per_frame = mic::BLOCK_SAMPLES;
     c.codec = AUDIO_CODEC_ADPCM;
@@ -118,12 +119,43 @@ static void captureAndSend(uint8_t mode) {
     digitalWrite(PIN_LED, LED_OFF);
 }
 
+/**
+ * CMD_CAPTURE_HIRES: one large photo for reading small print. It continues the interaction of the
+ * VGA photo before it, so no ToF reading is taken (the phone already has that one).
+ */
+static void captureHiresAndSend() {
+    if (!ble::imagesReady()) return;
+    digitalWrite(PIN_LED, LED_ON);
+    uint32_t t0 = millis();
+    camera::Shot shot;
+    if (!camera::captureHires(shot)) {
+        sendError(ERR_CAMERA, "no high-res photo");
+        digitalWrite(PIN_LED, LED_OFF);
+        return;
+    }
+    uint32_t tookMs = millis() - t0;
+    uint8_t p[11];
+    put_u16(p, shot.id);
+    put_u32(p + 2, shot.len);
+    put_u16(p + 6, (uint16_t)min<uint32_t>(tookMs, 65535));
+    put_u16(p + 8, 0);
+    p[10] = MODE_HIRES;
+    ble::sendEvent(EVT_PHOTO_CAPTURED, p, sizeof p);
+    lastImageFlags = IMG_FLAG_HIRES;
+    uint32_t t1 = millis();
+    bool ok = ble::sendImage(shot, IMG_FLAG_HIRES, imageViaNotify);
+    Serial.printf("[CAP] high-res image %u %s: %ux%u, %u bytes, capture %lu ms, transfer %lu ms\n", shot.id, ok ? "sent" : "NOT sent",
+                  shot.width, shot.height, (unsigned)shot.len, (unsigned long)tookMs, (unsigned long)(millis() - t1));
+    if (!ok && ble::connected()) ble::reset();
+    digitalWrite(PIN_LED, LED_OFF);
+}
+
 static void resendLast(uint16_t imageId) {
     const camera::Shot& s = camera::last();
     if (!s.jpeg || s.id != imageId) { sendError(ERR_CAMERA, "image no longer available"); return; }
     Serial.printf("[CAP] resending image %u\n", imageId);
     // Resends always use ACKed indications: slower but no gaps possible.
-    uint8_t keep = lastImageFlags & (IMG_FLAG_QUESTION | IMG_FLAG_PROXIMITY);
+    uint8_t keep = lastImageFlags & (IMG_FLAG_QUESTION | IMG_FLAG_PROXIMITY | IMG_FLAG_HIRES);
     if (!ble::sendImage(s, IMG_FLAG_RESEND | keep, false) && ble::connected()) ble::reset();
 }
 
@@ -205,7 +237,57 @@ static void endPrompt(prox_choice_t choice) {
     prox::resolve(choice);
 }
 
+// ============================ Language menu ============================
+static menu_state_t menu;
+static bool menuMicOn = false;
+
+static void sendMenu(uint8_t phase, uint8_t value) {
+    uint8_t p[2] = {phase, value};
+    ble::sendEvent(EVT_MENU, p, 2);
+}
+
+static void closeMenuMic(uint8_t reason) {
+    if (!menuMicOn) return;
+    menuMicOn = false;
+    stopMicStream(reason);
+}
+
+static void endMenu(menu_end_t why) {
+    static const char* names[] = {"-", "phone", "timeout", "phone disconnected", "critical alert"};
+    closeMenuMic(3);
+    menu_stop(&menu);
+    Serial.printf("[MENU] ended (%s)\n", names[why]);
+    sendMenu(MENU_PHASE_ENDED, why);
+}
+
+static void startMenu(uint8_t timeoutS) {
+    if (prox::promptActive()) { sendMenu(MENU_PHASE_ENDED, MENU_END_ALERT); return; }  // the alert has priority
+    closeMenuMic(3);
+    menu_start(&menu, millis(), timeoutS);
+    Serial.printf("[MENU] on for up to %u s: taps select, nothing else\n", timeoutS);
+    sendMenu(MENU_PHASE_OPEN, 0);
+}
+
+static void pollMenu(bool gesture) {
+    if (!menu.on) return;
+    if (menu_end_t why = menu_should_end(&menu, millis(), ble::connected(), prox::promptActive())) { endMenu(why); return; }
+    switch (menu_step(&menu, millis(), !speaker::busy(), gesture)) {
+        case MENU_ACT_OPEN_MIC:
+            speaker::earcon(speaker::Earcon::Listening);  // same cue as for a question
+            if (startMicStream(STREAM_MENU)) {
+                menuMicOn = true;
+            } else {
+                sendError(ERR_MIC, "microphone unavailable");  // taps still work
+            }
+            menu_listen_begin(&menu, millis());
+            break;
+        case MENU_ACT_CLOSE_MIC: closeMenuMic(gesture ? 3 : 1); break;
+        default: break;
+    }
+}
+
 // ============================ Button gestures ============================
+//   while the language menu is on: 1 / 2 / 3 taps select, everything else is ignored
 //   tap        (1 press, decided tap_gap_ms after release): photo + ToF -> describe     (MODE_TAP)
 //              during a shown critical prompt: SHOW, the same capture                (MODE_PROXIMITY)
 //              (said "yes" does the same; the phone recognises it, see prox_mode)
@@ -273,6 +355,12 @@ static bool buttonDown() {
 
 /** Acts on one gesture (from the button, or simulated on the console). waitMs = multi-tap wait before a tap. */
 static void onGesture(uint8_t a, uint32_t waitMs) {
+    if (menu.on) {
+        uint8_t taps = menu_taps((btn_action_t)a);
+        Serial.printf("[BTN] language menu: %u tap(s)%s\n", taps, taps ? "" : ", ignored");
+        if (taps) sendMenu(MENU_PHASE_TAPS, taps);
+        return;
+    }
     switch (a) {
         case BTN_TAP:
             if (prox::promptShown()) {
@@ -440,6 +528,18 @@ static void handleCommand(const uint8_t* c, size_t n) {
         case CMD_PROX_ANSWER:
             if (n >= 2) prox::answer(c[1]);
             break;
+        case CMD_CAPTURE_HIRES:
+            // Never on top of a press, an open mic or a critical prompt: the phone carries on with the VGA photo.
+            if (btnSeq.down || btnSeq.count || mic::recording() || prox::promptActive()) sendError(ERR_BUSY, "busy");
+            else captureHiresAndSend();
+            break;
+        case CMD_MENU:
+            if (n >= 3 && c[1]) startMenu(c[2]);
+            else if (menu.on) endMenu(MENU_END_PHONE);
+            break;
+        case CMD_MENU_LISTEN:
+            if (n >= 2) menu_listen(&menu, c[1]);
+            break;
         case CMD_EARCON:
             if (n >= 2 && c[1] <= 3 && !mic::recording()) speaker::earcon((speaker::Earcon)c[1]);
             break;
@@ -469,13 +569,14 @@ void setup() {
     pinMode(PIN_LED, OUTPUT);
     digitalWrite(PIN_LED, LED_OFF);
 
-    Serial.println(camera::begin() ? "[CAM] camera OK (VGA JPEG)" : "[CAM] !! camera FAILED - captures disabled");
+    Serial.println(camera::begin() ? "[CAM] camera OK" : "[CAM] !! camera FAILED - captures disabled");
     tof::begin();     // logs its own result; captures work without it (no distance)
     speaker::begin();
     mic::begin();
     ble::begin(onAudioDown);
     prox::begin();    // mode OFF: sensor idle, ranging task asleep
     btn_seq_init(&btnSeq);
+    menu_init(&menu);
     console::begin(tap, simulateHold, simulateGesture);
     if (speaker::ok()) speaker::earcon(speaker::Earcon::Ready);
 }
@@ -493,6 +594,7 @@ void loop() {
             break;
         default: break;
     }
+    pollMenu(gesture);
     if (answerMicOn && !prox::listening()) closeAnswerMic(3);  // mode switched off by the app or the console
     uint8_t cmd[24];
     if (size_t n = ble::pollCommand(cmd, sizeof cmd)) handleCommand(cmd, n);

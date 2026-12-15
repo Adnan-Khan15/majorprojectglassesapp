@@ -14,6 +14,8 @@ import com.smartglasses.app.ble.GlassesLink
 import com.smartglasses.app.ble.LinkState
 import com.smartglasses.app.ble.TofReading
 import com.smartglasses.app.history.HistoryStore
+import com.smartglasses.app.lang.Languages
+import com.smartglasses.app.lang.Utterance
 import com.smartglasses.app.metrics.InteractionTimeline
 import com.smartglasses.app.settings.AppSettings
 import com.smartglasses.app.speech.SpeechOutput
@@ -46,8 +48,9 @@ class ProximityMonitor(
     private val history: HistoryStore,
     private val describer: SceneDescriber,
     private val androidStt: AndroidOnDeviceStt,
+    private val languages: Languages,
 ) {
-    private val tracker = ProximityTracker { settings.units.value }
+    private val tracker = ProximityTracker({ languages.voice }) { settings.units.value }
     private val _ui = MutableStateFlow(ProximityUi())
     val ui: StateFlow<ProximityUi> = _ui.asStateFlow()
 
@@ -86,7 +89,7 @@ class ProximityMonitor(
         val effects = synchronized(tracker) {
             val fx = block()
             _ui.value = tracker.ui
-            speech.hold(tracker.ui.holdSpeech)
+            speech.hold("prompt", tracker.ui.holdSpeech)
             if (tracker.ui.alert?.open != true) recogniseJob?.cancel()  // a tap (or cancel) beat the recogniser
             fx
         }
@@ -95,7 +98,7 @@ class ProximityMonitor(
 
     private fun run(fx: ProximityEffect) {
         when (fx) {
-            is ProximityEffect.Speak -> if (link.state.value is LinkState.Connected) scope.launch { speech.say(fx.text) }
+            is ProximityEffect.Speak -> if (link.state.value is LinkState.Connected) scope.launch { speech.say(Utterance(fx.text, languages.voice)) }
             ProximityEffect.Vibrate -> vibrate()
             is ProximityEffect.Ask -> scope.launch { ask(fx) }
             ProximityEffect.SendAsked -> send(Frames.cmdProxAsked())
@@ -113,7 +116,7 @@ class ProximityMonitor(
 
     private suspend fun ask(fx: ProximityEffect.Ask) {
         try {
-            speech.ask(fx.text) { synchronized(tracker) { tracker.questionWanted(fx.alertId) } }
+            speech.ask(Utterance(fx.text, languages.voice)) { synchronized(tracker) { tracker.questionWanted(fx.alertId) } }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -125,7 +128,7 @@ class ProximityMonitor(
     /** Any failure counts as no answer: logged, never thrown. */
     private suspend fun recognise(fx: ProximityEffect.Recognise) {
         val heard = try {
-            withTimeout(RECOGNISE_TIMEOUT_MS) { describer.transcribe(fx.pcm, settings.sttEngine.value, androidStt) }
+            withTimeout(RECOGNISE_TIMEOUT_MS) { describer.transcribe(fx.pcm, settings.sttEngine.value, androidStt, languages.recognition) }
         } catch (e: TimeoutCancellationException) {
             Log.w(TAG, "recognising the answer took over ${RECOGNISE_TIMEOUT_MS / 1000} s")
             null
@@ -163,7 +166,7 @@ class ProximityMonitor(
         t.outcome = a.status.outcome
         t.put("distance_mm", a.distanceMm)
         val tof = a.describedTof ?: TofReading(a.distanceMm, Frames.TOF_FLAG_VALID, 1, 1, 0)
-        val text = a.description ?: AnswerComposer.criticalAlertText(a.distanceMm, settings.units.value)
+        val text = a.description ?: AnswerComposer.criticalAlertText(a.distanceMm, settings.units.value, languages.voice)
         return InteractionRecord(t, Mode.TAP, Source.GLASSES, a.heard?.let { "glasses mic" }, a.heard?.ifBlank { null }, text, null, tof, null, null, null, null,
             error = if (a.status == ProximityAlert.Status.SHOWN && a.description == null) "the photo couldn't be described" else null)
     }

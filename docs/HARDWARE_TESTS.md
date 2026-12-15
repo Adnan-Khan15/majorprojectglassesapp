@@ -220,3 +220,26 @@ Serial console (115200 baud, line ending Newline):
 | P.21 | **Silence**, with a 4 s and an 8 s window (Settings) | "Ignored (no answer)", no photo; no beeps from the siren until the mic closes | |
 | P.22 | **Tap during the listen window** | Mic closes, SHOW as in P.7 | |
 | P.23 | **The mic must not trigger on the question itself.** Quiet room, volume 100 %, silent wearer: 5 times with Speak on Glasses, 3 times with Speak on Phone (phone beside the glasses) | Always "Ignored (no answer)", never a photo; nothing of the question in History → Heard. (The question contains "what", a yes word, so hearing itself would show up as a photo.) | |
+
+## Phase 5: text reading + preferred language (firmware 0.8.0, app 0.8.0)
+
+**Status: implemented, awaiting hardware verification.** Host tests cover the language menu's states and the JPEG size reader (`pio test -e native`), and the medicine, prescription and dosage logic, the number / date guard, reading order, intents in three languages, the question race, the language dialog and the phrase table (Kotlin unit tests). Nothing has been tried on real labels, the real camera or a real recogniser, and no reading accuracy is claimed. The step-by-step sheet for the tester, with the "said vs printed" tables, is [`READING_TEST_TANISH.md`](READING_TEST_TANISH.md); copy its results here.
+
+Needs firmware 0.8.0 **and** app 0.8.0. Older firmware: no high-res photo and no language question on the glasses, everything else works. An older app ignores the new events.
+
+Serial console: `big` takes one high-res and then one VGA photo (nothing is sent). Log lines: `[CAM] high-res photo: WxH, quality, bytes, taken in`, `[CAP] high-res image N sent: ... capture ms, transfer ms`, `[MENU] on` / `ended (why)`.
+
+| # | Step | Pass criterion | Sheet | Result |
+|---|---|---|---|---|
+| R.1 | First connection: the glasses ask for the language; choose by voice and by 1 / 2 / 3 taps, in each language | Confirmed in the chosen language; taps take no photo and don't toggle proximity | 3.1-3.4 | not measured |
+| R.2 | Change the language by voice, and in the app with TalkBack | As described | 3.5-3.6 | not measured |
+| R.3 | Phone without a Marathi voice | One English note, English speech, helper steps in Settings | 3.9 | not measured |
+| R.4 | Strip, box, round bottle, expired medicine, Devanagari label | Everything said is printed; expired is said as expired. **Any wrong number fails** | 4.1-4.6 | not measured |
+| R.5 | Dose questions in three languages | Only printed directions, plus "I can't give dosing advice"; never from the model. Away from a label: no amount and no schedule at all. Note harmless answers that were refused | 4.7, 4.7b | not measured |
+| R.6 | Strict dose check on clear labels (5 medicines x 4) | Report how often "I couldn't read the dose clearly" is said, and every wrong strength | 4.8 | not measured |
+| R.7 | Printed, mixed and handwritten prescriptions | Codes as words; handwriting is named, never guessed | 5.1-5.4 | not measured |
+| R.8 | Letter / bill, Hindi newspaper, Marathi print, "read all" (last photo < 2 min, else a new one) | Right order, right voice; a press stops it | 5.5-5.9 | not measured |
+| R.9 | No text, cut off, too close, blurred, low light | One useful instruction, left / right correct for the wearer | 6.1-6.6 | not measured |
+| R.10 | High-res photo: size, bytes, capture and transfer time; `big`; 5 normal taps afterwards | Report the numbers; VGA still works | 6.7-6.8 | not measured |
+| R.11 | Gemma in Hindi and Marathi: good / okay / bad, fallbacks to English, the "is it safe" question | Report; never "safe" | 7 | not measured |
+| R.12 | Regression: tap, hold, triple tap, proximity, critical prompt, critical prompt during the language question | As in 0.7.2, including the real-button hold (7.2.1) | 7.1-7.6 | not measured |

@@ -37,6 +37,12 @@ object Frames {
     const val MODE_QUESTION = 1
     const val MODE_PHONE = 2
     const val MODE_PROXIMITY = 3
+    /** EVT_PHOTO_CAPTURED only: the photo asked for with [CMD_CAPTURE_HIRES]. */
+    const val MODE_HIRES = 4
+    /** Language menu: the mic audio of its listen window. */
+    const val STREAM_MENU = 7
+    /** The high-res photo of [CMD_CAPTURE_HIRES]: continues the interaction of the photo before it. */
+    const val IMG_FLAG_HIRES = 0x20
 
     // TOF flags (tof_filter.h)
     const val TOF_FLAG_VALID = 1
@@ -68,6 +74,18 @@ object Frames {
     const val CMD_PROX_ASKED = 0x12
     /** u8: 0 nothing recognised, 1 yes, 2 no. */
     const val CMD_PROX_ANSWER = 0x13
+    /** One photo at the largest size that works, then back to VGA. ERR_BUSY / ERR_CAMERA if it can't be taken. */
+    const val CMD_CAPTURE_HIRES = 0x14
+    /** u8 on, u8 timeout_s (1-120): while on, taps only select. Answered with EVT_MENU. */
+    const val CMD_MENU = 0x15
+    /** u8 seconds (1-8): open the mic once the glasses' speaker is silent. */
+    const val CMD_MENU_LISTEN = 0x16
+    const val MENU_PHASE_OPEN = 0
+    const val MENU_PHASE_TAPS = 1
+    const val MENU_PHASE_ENDED = 2
+    const val MENU_END_PHONE = 1
+    const val MENU_END_TIMEOUT = 2
+    const val MENU_END_ALERT = 4
     const val PROX_QUERY = 2
 
     const val PROX_SRC_BOOT = 0
@@ -83,6 +101,8 @@ object Frames {
     const val PROX_ALERT_IGNORED_VOICE = 5
     const val PROX_ALERT_NO_ANSWER = 6
     const val PROX_FAR_MM = 8190
+    const val ERR_CAMERA = 1
+    const val ERR_BUSY = 3
     const val ERR_BAD_VALUE = 7
 
     const val PARAM_HOLD_MS = 1
@@ -97,6 +117,8 @@ object Frames {
     const val PROX_CONFIG_LEN = 16
     const val FEAT_PROXIMITY = 0x100
     const val FEAT_PROX_VOICE = 0x200
+    const val FEAT_HIRES = 0x400
+    const val FEAT_MENU = 0x800
 
     private fun le(size: Int): ByteBuffer = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
     private fun le(b: ByteArray): ByteBuffer = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN)
@@ -191,6 +213,10 @@ object Frames {
         val hasProximity get() = features and FEAT_PROXIMITY != 0
         /** Firmware 0.7.1+: a critical prompt opens the mic for a spoken yes / no. */
         val hasProxVoice get() = features and FEAT_PROX_VOICE != 0
+        /** Firmware 0.8.0+: [CMD_CAPTURE_HIRES]. */
+        val hasHires get() = features and FEAT_HIRES != 0
+        /** Firmware 0.8.0+: [CMD_MENU]. */
+        val hasMenu get() = features and FEAT_MENU != 0
         val brownoutReset get() = resetReason == 9
     }
 
@@ -244,6 +270,7 @@ object Frames {
                 0x13 -> GlassesEvent.ProxAlert(ms, u8(), u16())
                 0x14 -> GlassesEvent.TofFault(ms, u8() == 1, u16(), u16())
                 0x15 -> GlassesEvent.ProxZone(ms, u8(), u16(), bb.short.toInt())
+                0x16 -> GlassesEvent.Menu(ms, u8(), u8())
                 else -> GlassesEvent.Unknown(ms, type)
             }
         } catch (e: java.nio.BufferUnderflowException) {
@@ -290,6 +317,8 @@ object Frames {
     fun cmdProximityQuery() = cmdU8(CMD_PROXIMITY, PROX_QUERY)
     fun cmdProxAsked() = cmd(CMD_PROX_ASKED)
     fun cmdProxAnswer(answer: Int) = cmdU8(CMD_PROX_ANSWER, answer)
+
+    fun cmdMenu(on: Boolean, timeoutS: Int = 0) = cmd(CMD_MENU, if (on) 1 else 0, timeoutS.toByte())
 
     fun cmdProxConfig(c: ProxConfig): ByteArray = le(1 + PROX_CONFIG_LEN).apply {
         put(CMD_PROX_CONFIG.toByte())
@@ -349,5 +378,7 @@ sealed interface GlassesEvent {
     data class TofFault(override val boardMs: Long, val fault: Boolean, val failures: Int, val reinits: Int) : GlassesEvent
     /** Beep zone changed: 0 clear .. 4 critical; [distanceMm] 8190 = no target; [closingMmS] > 0 = getting closer. */
     data class ProxZone(override val boardMs: Long, val zone: Int, val distanceMm: Int, val closingMmS: Int) : GlassesEvent
+    /** Language menu: [phase] = Frames.MENU_PHASE_*; [value] = number of taps, or why it ended. */
+    data class Menu(override val boardMs: Long, val phase: Int, val value: Int) : GlassesEvent
     data class Unknown(override val boardMs: Long, val type: Int) : GlassesEvent
 }

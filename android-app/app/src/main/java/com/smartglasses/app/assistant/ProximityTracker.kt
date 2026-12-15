@@ -6,6 +6,7 @@ import com.smartglasses.app.ai.YesNoMatcher
 import com.smartglasses.app.ble.Frames
 import com.smartglasses.app.ble.GlassesEvent
 import com.smartglasses.app.ble.TofReading
+import com.smartglasses.app.lang.Lang
 import com.smartglasses.app.settings.Units
 
 /** One critical prompt from the glasses and what became of it. */
@@ -77,7 +78,7 @@ sealed interface ProximityEffect {
  * (the mode is always off at boot, and the app never turns it back on by itself): this
  * only mirrors CAPS and EVT_PROX_STATE. All wording comes from [AnswerComposer].
  */
-class ProximityTracker(private val units: () -> Units = { Units.METRIC }) {
+class ProximityTracker(private val lang: () -> Lang = { Lang.EN }, private val units: () -> Units = { Units.METRIC }) {
     var ui = ProximityUi()
         private set
     private var nextId = 1
@@ -108,7 +109,7 @@ class ProximityTracker(private val units: () -> Units = { Units.METRIC }) {
             ui = ui.copy(supported = true, on = e.on, zone = if (e.on) ui.zone else null, distanceMm = if (e.on) ui.distanceMm else null)
             // Speak only real changes made with the button or the app, not query replies.
             if (changed && (e.source == Frames.PROX_SRC_TRIPLE_TAP || e.source == Frames.PROX_SRC_PHONE)) {
-                listOf(ProximityEffect.Speak(AnswerComposer.proximityToggled(e.on)))
+                listOf(ProximityEffect.Speak(AnswerComposer.proximityToggled(e.on, lang())))
             } else emptyList()
         }
         is GlassesEvent.ProxZone -> {
@@ -168,11 +169,11 @@ class ProximityTracker(private val units: () -> Units = { Units.METRIC }) {
             pressed = false
             val alert = ProximityAlert(nextId++, wallMs, e.distanceMm, ProximityAlert.Status.WAITING)
             ui = ui.copy(alert = alert)
-            val text = AnswerComposer.criticalAlertText(e.distanceMm, units())
+            val text = AnswerComposer.criticalAlertText(e.distanceMm, units(), lang())
             return out + listOf(
                 ProximityEffect.Vibrate,
                 ProximityEffect.Announce(text),
-                ProximityEffect.Ask(alert.id, AnswerComposer.CRITICAL_PROMPT),
+                ProximityEffect.Ask(alert.id, AnswerComposer.criticalPrompt(lang())),
             )
         }
         val a = openAlert() ?: return emptyList()

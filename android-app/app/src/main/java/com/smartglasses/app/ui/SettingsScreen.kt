@@ -32,6 +32,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smartglasses.app.ai.ModelDownloader
 import com.smartglasses.app.ble.Frames
 import com.smartglasses.app.glassesApp
+import com.smartglasses.app.lang.Lang
 import com.smartglasses.app.settings.AnswerLength
 import com.smartglasses.app.settings.AppSettings
 import com.smartglasses.app.settings.CameraRotation
@@ -122,7 +123,17 @@ fun SettingsScreen() {
             Toggle("Announce status", "Say \"glasses connected\", \"AI ready\" and similar out loud", s.announceStates)
         }
 
+        Section("Language") { LanguagePicker(); LanguageStatus() }
+
+        Section("Reading labels and print") {
+            Toggle("Read print on a tap", "A tap on a medicine, prescription or page of print reads it out. Off: a tap always describes; asking \"read this\" still works.", s.readingSummary)
+            Toggle("Strict dose check", "A medicine strength is only spoken if both text recognisers read the same one. Leave this on; off is for testing.", s.strictDoseCheck)
+        }
+
         Section("Answers") {
+            listOf(Lang.HI, Lang.MR).forEach { l ->
+                Toggle("Descriptions in my language (experimental): ${l.english}", "When ${l.english} is chosen, the AI answers in ${l.english}. Off: the AI answers in English.", s.descriptionsIn(l))
+            }
             Choice("Answer length", s.answerLength, listOf(AnswerLength.BRIEF to "Brief", AnswerLength.DETAILED to "Detailed"))
             Choice("Units", s.units, listOf(Units.METRIC to "Centimetres / metres", Units.IMPERIAL to "Inches / feet"))
             Choice("Speech recogniser", s.sttEngine, listOf(SttEngine.GEMMA_AUDIO to "Gemma (hears audio)", SttEngine.ANDROID_ON_DEVICE to "Android on-device"))

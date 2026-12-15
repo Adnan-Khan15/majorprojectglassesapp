@@ -46,5 +46,5 @@ class YesNoMatcherTest {
 
     /** Why the mic must only open after the question has finished: hearing it would count as a yes. */
     @Test
-    fun theQuestionItselfContainsAYesWord() = check(YesNo.YES, AnswerComposer.CRITICAL_PROMPT)
+    fun theQuestionItselfContainsAYesWord() = check(YesNo.YES, AnswerComposer.criticalPrompt())
 }
