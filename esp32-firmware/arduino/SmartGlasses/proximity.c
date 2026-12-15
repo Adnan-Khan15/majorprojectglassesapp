@@ -12,7 +12,7 @@ void prox_default_config(prox_config_t* c) {
     c->debounce_n = 3;
     c->cooldown_ms = 10000;
     c->approach_mm_s = 1500;
-    c->decision_ms = 5000;
+    c->listen_ms = 4000;
     c->fault_after = 5;
     c->reinit_after = 10;
 }
@@ -27,7 +27,7 @@ int prox_config_valid(const prox_config_t* c) {
     if (c->debounce_n < 1 || c->debounce_n > 10) return 0;
     if (c->cooldown_ms < 1000 || c->cooldown_ms > 60000) return 0;
     if (c->approach_mm_s != 0 && (c->approach_mm_s < 300 || c->approach_mm_s > 5000)) return 0;
-    if (c->decision_ms < 2000 || c->decision_ms > 30000) return 0;
+    if (c->listen_ms < 2000 || c->listen_ms > 8000) return 0;
     if (c->fault_after < 1 || c->reinit_after < 1) return 0;
     return 1;
 }
@@ -154,38 +154,101 @@ prox_out_t prox_update(prox_state_t* s, const prox_config_t* c, tof_sample_t sam
     return o;
 }
 
-void prox_prompt_begin(prox_state_t* s, uint32_t now) {
-    if (s->latch != PROX_LATCH_PENDING) return;
-    s->latch = PROX_LATCH_PROMPT;
-    s->prompt_at_ms = now;
-    s->window_used_ms = 0;
-    s->window_last_ms = now;
+/** Enters a phase of the prompt and restarts its clocks. */
+static void enter(prox_state_t* s, prox_latch_t phase, uint32_t now) {
+    s->latch = phase;
+    s->phase_at_ms = now;
+    s->step_at_ms = now;
+    s->quiet_ms = 0;
 }
 
-int prox_prompt_tick(prox_state_t* s, const prox_config_t* c, uint32_t now, int paused) {
-    if (s->latch != PROX_LATCH_PROMPT) return 0;
-    if (!paused) s->window_used_ms += now - s->window_last_ms;
-    s->window_last_ms = now;
-    if (s->window_used_ms >= c->decision_ms) return 1;
-    return now - s->prompt_at_ms >= (uint32_t)c->decision_ms * PROX_PROMPT_MAX_FACTOR;
+void prox_prompt_begin(prox_state_t* s, int with_phone, uint32_t now) {
+    if (s->latch != PROX_LATCH_PENDING) return;
+    enter(s, PROX_LATCH_PROMPT, now);
+    s->prompt_at_ms = now;
+    s->with_phone = with_phone ? 1 : 0;
+    s->asked = 0;
+    s->answered = 0;
+    s->answer = PROX_ANSWER_NONE;
+}
+
+void prox_prompt_asked(prox_state_t* s) {
+    if (s->latch == PROX_LATCH_PROMPT) s->asked = 1;
+}
+
+void prox_listen_begin(prox_state_t* s, uint32_t now) {
+    if (s->latch == PROX_LATCH_OPENING) enter(s, PROX_LATCH_LISTEN, now);
+}
+
+void prox_prompt_answer(prox_state_t* s, prox_answer_t a) {
+    if (s->latch != PROX_LATCH_ANSWER) return;
+    s->answer = a;
+    s->answered = 1;
+}
+
+prox_act_t prox_prompt_step(prox_state_t* s, const prox_config_t* c, uint32_t now, prox_prompt_in_t in) {
+    if (!prox_prompt_shown(s)) return PROX_ACT_NONE;
+    if (s->with_phone && !in.connected) {  // the phone went away: nobody to ask or to listen
+        prox_act_t a = s->latch == PROX_LATCH_LISTEN ? PROX_ACT_CLOSE_MIC : PROX_ACT_NONE;
+        enter(s, PROX_LATCH_PROMPT, now);
+        s->with_phone = 0;
+        return a;
+    }
+    uint32_t in_phase = now - s->phase_at_ms;
+    if (!in.speaking) s->quiet_ms += now - s->step_at_ms;
+    s->step_at_ms = now;
+
+    if (s->latch == PROX_LATCH_LISTEN) {
+        // Speech starting anyway (it outranks this) also closes the mic, so it can't be recorded.
+        if (in_phase < c->listen_ms && !in.speaking) return PROX_ACT_NONE;
+        enter(s, PROX_LATCH_ANSWER, now);
+        return PROX_ACT_CLOSE_MIC;
+    }
+    if (in.gesture) return PROX_ACT_NONE;
+    switch (s->latch) {
+        case PROX_LATCH_PROMPT:
+            if (!s->with_phone) return in_phase >= PROX_TAP_ONLY_MS ? PROX_ACT_NO_ANSWER : PROX_ACT_NONE;
+            if (s->asked && in.quiet) {
+                enter(s, PROX_LATCH_OPENING, now);
+                return PROX_ACT_EARCON;
+            }
+            return s->quiet_ms >= PROX_ASK_QUIET_MAX_MS || in_phase >= PROX_ASK_MAX_MS ? PROX_ACT_NO_ANSWER : PROX_ACT_NONE;
+        case PROX_LATCH_OPENING:
+            if (in.quiet) return PROX_ACT_OPEN_MIC;
+            return in_phase >= PROX_OPENING_MAX_MS ? PROX_ACT_NO_ANSWER : PROX_ACT_NONE;
+        case PROX_LATCH_ANSWER:
+            if (s->answered) {
+                return s->answer == PROX_ANSWER_YES ? PROX_ACT_SHOW : s->answer == PROX_ANSWER_NO ? PROX_ACT_NO : PROX_ACT_NO_ANSWER;
+            }
+            return in_phase >= PROX_ANSWER_MAX_MS ? PROX_ACT_NO_ANSWER : PROX_ACT_NONE;
+        default: return PROX_ACT_NONE;
+    }
 }
 
 void prox_resolve(prox_state_t* s, prox_choice_t choice, uint32_t now) {
     (void)choice;
-    if (s->latch != PROX_LATCH_PENDING && s->latch != PROX_LATCH_PROMPT) return;
+    if (!prox_prompt_active(s)) return;
     if (s->latch == PROX_LATCH_PENDING) s->prompt_at_ms = now;  // never played: cooldown from now
     s->latch = PROX_LATCH_WAIT;
     s->left_zone = 0;
 }
 
 int prox_prompt_active(const prox_state_t* s) {
-    return s->latch == PROX_LATCH_PENDING || s->latch == PROX_LATCH_PROMPT;
+    return s->latch >= PROX_LATCH_PENDING && s->latch <= PROX_LATCH_ANSWER;
+}
+
+int prox_prompt_shown(const prox_state_t* s) {
+    return s->latch >= PROX_LATCH_PROMPT && s->latch <= PROX_LATCH_ANSWER;
+}
+
+int prox_beeps_held(const prox_state_t* s) {
+    return s->latch == PROX_LATCH_PENDING || s->latch == PROX_LATCH_OPENING || s->latch == PROX_LATCH_LISTEN ||
+           (s->latch == PROX_LATCH_PROMPT && s->with_phone);
 }
 
 prox_choice_t prox_choice_for(prox_btn_t b) {
     switch (b) {
         case PROX_BTN_TAP: return PROX_CHOICE_SHOW;
-        case PROX_BTN_DOUBLE: return PROX_CHOICE_IGNORE;
         case PROX_BTN_TRIPLE: return PROX_CHOICE_CANCEL;  // and the mode toggles (off)
         case PROX_BTN_HOLD: return PROX_CHOICE_CANCEL;    // and the question starts
     }

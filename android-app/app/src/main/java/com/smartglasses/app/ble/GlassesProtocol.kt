@@ -28,4 +28,6 @@ object GlassesProtocol {
     const val MAX_IMAGE_BYTES = 2L * 1024 * 1024
     /** Firmware 0.7.0+ advertises the proximity beeper (Frames.FEAT_PROXIMITY); still protocol v2. */
     const val FEAT_PROXIMITY = Frames.FEAT_PROXIMITY
+    /** Firmware 0.7.1+: a critical prompt listens for a spoken yes / no. */
+    const val FEAT_PROX_VOICE = Frames.FEAT_PROX_VOICE
 }

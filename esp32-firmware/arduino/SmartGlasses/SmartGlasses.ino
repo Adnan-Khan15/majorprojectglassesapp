@@ -38,7 +38,7 @@ static void sendCaps() {
     c.fw_major = FW_MAJOR; c.fw_minor = FW_MINOR; c.fw_patch = FW_PATCH;
     c.features = (camera::ok() ? FEAT_CAMERA : 0) | (tof::ok() ? FEAT_TOF : 0) | (speaker::ok() ? FEAT_SPEAKER : 0) |
                  (mic::ok() ? FEAT_MIC : 0) | (psramFound() ? FEAT_PSRAM : 0) | FEAT_IMG_NOTIFY | (speaker::ok() ? FEAT_SPEECH_STREAM : 0) | (mic::ok() ? FEAT_HOLD_TO_TALK : 0) |
-                 FEAT_PROXIMITY;
+                 FEAT_PROXIMITY | (mic::ok() ? FEAT_PROX_VOICE : 0);
     c.audio_rate = speaker::SAMPLE_RATE;
     c.samples_per_frame = mic::BLOCK_SAMPLES;
     c.codec = AUDIO_CODEC_ADPCM;
@@ -126,7 +126,7 @@ static void resendLast(uint16_t imageId) {
     if (!ble::sendImage(s, IMG_FLAG_RESEND | keep, false) && ble::connected()) ble::reset();
 }
 
-// ============================ Mic audio streaming (questions, mic test) ============================
+// ============================ Mic audio streaming (questions, prompt answers, mic test) ============================
 
 static constexpr uint32_t MAX_QUESTION_MS = 10000;   // hard cap on a hold-to-talk question
 
@@ -177,10 +177,38 @@ static void stopMicStream(uint8_t reason) {
                   micStream.stream, micStream.sent, micStream.failed, micStream.retries, reason);
 }
 
+// ---- critical prompt: the yes / no listen window ----
+static bool answerMicOn = false;
+
+/** The question and the earcon have finished and the speaker is idle (prox::poll checked). */
+static void openAnswerMic() {
+    if (startMicStream(STREAM_PROX_ANSWER)) {
+        answerMicOn = true;
+        prox::listenBegin();
+    } else {
+        sendError(ERR_MIC, "microphone unavailable");
+        prox::resolve(PROX_CHOICE_NO_ANSWER);
+    }
+}
+
+static void closeAnswerMic(uint8_t reason) {
+    if (!answerMicOn) return;
+    answerMicOn = false;
+    stopMicStream(reason);
+}
+
+/** A button gesture ends the prompt: the mic closes (audio not used) and any rest of the question stops. */
+static void endPrompt(prox_choice_t choice) {
+    closeAnswerMic(3);
+    if (prox::promptShown() && speaker::busy()) speaker::stop();
+    prox::resolve(choice);
+}
+
 // ============================ Button gestures ============================
 //   tap        (1 press, decided tap_gap_ms after release): photo + ToF -> describe     (MODE_TAP)
 //              during a shown critical prompt: SHOW, the same capture                (MODE_PROXIMITY)
-//   double tap only during a shown critical prompt: IGNORE
+//              (said "yes" does the same; the phone recognises it, see prox_mode)
+//   double tap nothing (it only keeps two quick presses from counting as a tap)
 //   triple tap proximity mode on/off, always (cancels a prompt; decided at the 3rd release)
 //   hold       (>= hold_ms): "listening" earcon, mic streams while held (max 10 s);
 //              on release: photo + ToF at release, "thinking" earcon                 (MODE_QUESTION)
@@ -248,7 +276,7 @@ static void onGesture(uint8_t a, uint32_t waitMs) {
         case BTN_TAP:
             if (prox::promptShown()) {
                 Serial.println("[BTN] tap during the critical prompt: SHOW");
-                prox::resolve(PROX_CHOICE_SHOW);
+                endPrompt(PROX_CHOICE_SHOW);
                 captureAndSend(MODE_PROXIMITY);
             } else {
                 Serial.printf("[BTN] tap: describe (decided %lu ms after release: multi-tap window)\n", (unsigned long)waitMs);
@@ -256,22 +284,17 @@ static void onGesture(uint8_t a, uint32_t waitMs) {
             }
             break;
         case BTN_DOUBLE:
-            if (prox::promptShown()) {
-                Serial.println("[BTN] double tap during the critical prompt: IGNORE");
-                prox::resolve(PROX_CHOICE_IGNORE);
-            } else {
-                Serial.println("[BTN] double tap: nothing to ignore (only used during a critical prompt)");
-            }
+            Serial.println("[BTN] double tap: not used");
             break;
         case BTN_TRIPLE:
             Serial.println("[BTN] triple tap: proximity mode toggle");
-            if (prox::promptActive()) prox::resolve(PROX_CHOICE_CANCEL);
+            if (prox::promptActive()) endPrompt(PROX_CHOICE_CANCEL);
             prox::setOn(!prox::on(), PROX_SRC_TRIPLE_TAP);
             break;
         case BTN_HOLD:
             if (prox::promptActive()) {
                 Serial.println("[BTN] hold during the critical prompt: cancelled, starting the question");
-                prox::resolve(PROX_CHOICE_CANCEL);
+                endPrompt(PROX_CHOICE_CANCEL);
             }
             beginQuestion();
             break;
@@ -294,11 +317,11 @@ static void pollButton() {
     }
 }
 
-/** Serial 'p': a tap without the button (describes at once, no multi-tap wait). */
+/** Serial 'p': a tap without the button (at once, no multi-tap wait). */
 static void tap() {
     onPress();
     sendButtonUp(0);
-    captureAndSend(MODE_TAP);
+    onGesture(BTN_TAP, 0);
 }
 
 /** Serial `tap` / `tt` / `ttt`: a gesture as if from the button (goes through the prompt logic). */
@@ -350,6 +373,7 @@ static void handleCommand(const uint8_t* c, size_t n) {
     switch (c[0]) {
         case CMD_CAPTURE:
             pressedAtMs = millis();
+            if (prox::listening()) endPrompt(PROX_CHOICE_CANCEL);  // never a photo transfer on top of the open mic
             captureAndSend(MODE_PHONE);
             break;
         case CMD_STOP_PLAYBACK: speaker::stop(); break;
@@ -410,6 +434,10 @@ static void handleCommand(const uint8_t* c, size_t n) {
         case CMD_PROX_CONFIG:
             if (!prox::applyWire(c + 1, n - 1)) sendError(ERR_BAD_VALUE, "proximity settings rejected");
             break;
+        case CMD_PROX_ASKED: prox::asked(); break;
+        case CMD_PROX_ANSWER:
+            if (n >= 2) prox::answer(c[1]);
+            break;
         case CMD_EARCON:
             if (n >= 2 && c[1] <= 3 && !mic::recording()) speaker::earcon((speaker::Earcon)c[1]);
             break;
@@ -453,7 +481,17 @@ void setup() {
 void loop() {
     if (!ble::connected()) imageViaNotify = false;  // each app session opts in again
     pollButton();
-    prox::poll(btnSeq.down, btnState == BtnState::Recording || mic::recording());
+    bool gesture = btnSeq.down || btnSeq.count > 0;  // a press whose meaning isn't decided yet
+    switch (prox::poll(btnSeq.down, gesture, btnState == BtnState::Recording || mic::recording())) {
+        case PROX_ACT_OPEN_MIC: openAnswerMic(); break;
+        case PROX_ACT_CLOSE_MIC: closeAnswerMic(1); break;
+        case PROX_ACT_SHOW:
+            pressedAtMs = millis();  // no button: timings count from the answer
+            captureAndSend(MODE_PROXIMITY);
+            break;
+        default: break;
+    }
+    if (answerMicOn && !prox::listening()) closeAnswerMic(3);  // mode switched off by the app or the console
     uint8_t cmd[24];
     if (size_t n = ble::pollCommand(cmd, sizeof cmd)) handleCommand(cmd, n);
     throughput::poll();

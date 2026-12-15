@@ -152,8 +152,11 @@ object AnswerComposer {
 
     // ---- proximity mode (Phase 4) ----
 
-    /** Spoken by the phone right after the glasses play the critical alert tone. */
-    const val CRITICAL_PROMPT = "Object very close. Tap to show, double-tap to ignore."
+    /**
+     * Spoken right after the glasses play the critical alert tone. The glasses then listen
+     * for yes / no ([YesNoMatcher]); a tap also means yes.
+     */
+    const val CRITICAL_PROMPT = "Something very close. Want to know what it is?"
 
     /** Spoken when the mode is switched by a triple tap (or from the app). */
     fun proximityToggled(on: Boolean): String = if (on) "Proximity on." else "Proximity off."

@@ -49,10 +49,10 @@ class GlassesApp : Application() {
     val session by lazy { AssistantSession(appScope, link, describer, speech, latencyLog, settings, androidStt) }
     val history by lazy { HistoryStore(java.io.File(filesDir, "history"), appScope) }
     /** Proximity beeper: mirrors the glasses' state, critical alerts (card, vibration, TalkBack, prompt). */
-    val proximity by lazy { ProximityMonitor(this, appScope, link, session, speech, settings, history) }
+    val proximity by lazy { ProximityMonitor(this, appScope, link, session, speech, settings, history, describer, androidStt) }
     private val announcer by lazy { StateAnnouncer(appScope, link, describer, speech, settings) }
-    /** Hold-to-talk audio and Diagnostics mic tests from the glasses' microphone. */
-    val glassesMic by lazy { GlassesMicReceiver(link, appScope, session::glassesQuestionStarted, session::glassesQuestionAudio) }
+    /** Hold-to-talk audio, yes / no answers and Diagnostics mic tests from the glasses' microphone. */
+    val glassesMic by lazy { GlassesMicReceiver(link, appScope, session::glassesQuestionStarted, session::glassesQuestionAudio, proximity::onAnswerAudio) }
 
     override fun onCreate() {
         super.onCreate()

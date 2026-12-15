@@ -174,7 +174,7 @@ private fun ProximitySettings(s: com.smartglasses.app.settings.AppSettings) {
         IntSlider("Critical alert", s.proxCriticalMm, 100..600, 50, " mm", push)
         IntSlider("Hysteresis (stops flicker at a boundary)", s.proxHystMm, 0..150, 10, " mm", push)
         IntSlider("Readings in a row before an alert", s.proxDebounceN, 1..10, 1, "", push)
-        IntSlider("Decision window (tap / double-tap)", s.proxDecisionS, 3..15, 1, " s", push)
+        IntSlider("After an alert, listen for yes / no for", s.proxListenS, 2..8, 1, " s", push)
         IntSlider("No new alert for at least", s.proxCooldownS, 5..60, 5, " s", push)
         IntSlider("Fast-approach escalation above (0 = off)", s.proxApproachMmS, 0..3000, 100, " mm/s", push)
         IntSlider("Ranging time per reading", s.proxBudgetMs, 20..100, 1, " ms", push)

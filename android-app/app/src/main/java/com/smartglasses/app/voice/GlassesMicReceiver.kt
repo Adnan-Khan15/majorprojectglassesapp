@@ -54,18 +54,22 @@ class MicStreamAssembler(private val maxSamples: Int = 16000 * 12) {
 
 /**
  * Listens for the glasses' mic streams: hold-to-talk questions (stream 1) go to the
- * [onQuestion] callbacks; Diagnostics mic tests (stream 4) appear in [micTest].
+ * [onQuestion] callbacks, the answer to a critical prompt (stream 6) to [onAnswer];
+ * Diagnostics mic tests (stream 4) appear in [micTest].
  */
 class GlassesMicReceiver(
     private val link: GlassesLink,
     private val scope: CoroutineScope,
     private val onQuestionStarted: () -> Unit,
     private val onQuestion: (ShortArray?) -> Unit,
+    private val onAnswer: (ShortArray?) -> Unit,
 ) {
     private val question = MicStreamAssembler()
     private val test = MicStreamAssembler()
     private var questionOpen = false
     private var finishJob: Job? = null
+    private val answer = MicStreamAssembler()
+    private var answerOpen = false
 
     private val _micTest = MutableStateFlow<ShortArray?>(null)
     /** Latest Diagnostics mic-test recording (16 kHz), for playback on the phone. */
@@ -77,6 +81,7 @@ class GlassesMicReceiver(
                 val (h, data) = Frames.parseAudio(bytes) ?: return@collect
                 when (h.stream) {
                     Frames.STREAM_QUESTION -> if (question.add(h, data)) finishQuestion()
+                    Frames.STREAM_PROX_ANSWER -> answer.add(h, data)
                     Frames.STREAM_MIC_TEST -> if (test.add(h, data)) _micTest.value = test.pcm()
                 }
             }
@@ -90,6 +95,9 @@ class GlassesMicReceiver(
                         onQuestionStarted()
                     }
                     e is GlassesEvent.RecordStart && e.stream == Frames.STREAM_MIC_TEST -> test.reset()
+                    e is GlassesEvent.RecordStart && e.stream == Frames.STREAM_PROX_ANSWER -> { answer.reset(); answerOpen = true }
+                    e is GlassesEvent.RecordStop && e.stream == Frames.STREAM_PROX_ANSWER ->
+                        scope.launch { if (!answer.ended) delay(300); finishAnswer(cancelled = e.reason == RECORD_CANCELLED) }
                     // If the END frame was lost, RECORD_STOP still closes the recording (after a short grace period).
                     e is GlassesEvent.RecordStop && e.stream == Frames.STREAM_QUESTION -> {
                         finishJob?.cancel()
@@ -109,4 +117,17 @@ class GlassesMicReceiver(
         Log.d("GlassesMic", "question audio: ${pcm.size / 16} ms, ${question.frames} frames, ${question.lostFrames} lost")
         onQuestion(if (pcm.isEmpty()) null else pcm)
     }
+
+    /** The listen window closed. Cancelled (tap, triple tap, hold, mode off): nobody needs the audio. */
+    @Synchronized
+    private fun finishAnswer(cancelled: Boolean) {
+        if (!answerOpen) return
+        answerOpen = false
+        if (cancelled) return
+        val pcm = answer.pcm()
+        Log.d("GlassesMic", "prompt answer audio: ${pcm.size / 16} ms, ${answer.frames} frames, ${answer.lostFrames} lost")
+        onAnswer(if (pcm.isEmpty()) null else pcm)
+    }
+
+    private companion object { const val RECORD_CANCELLED = 3 }
 }

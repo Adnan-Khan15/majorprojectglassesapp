@@ -152,17 +152,18 @@ Follow-up in v0.6.1-test: speech loudness processing on the phone (high-pass 300
 | 6.1.3 | If still too soft: amp GAIN pin → GND (12 dB), ceiling back to 50 % | Louder by ~3 dB | |
 | 6.1.4 | Export Diagnostics → Latency log after 10 hold-to-talk questions; send the CSV | Breakdown of the ~8 s (photo, model, speech) | |
 
-## Phase 4: proximity mode (firmware 0.7.0, app 0.7.0)
+## Phase 4: proximity mode (firmware 0.7.1, app 0.7.1)
 
-**Status: implemented, awaiting hardware verification.** Host tests cover the zone logic, hysteresis, debounce, approach escalation, critical latch, faults and the button gestures (`pio test -e native`), and the app's alert flow and protocol parsing (`ProximityTest.kt`). None of the rows below has been run on the glasses yet. The step-by-step sheet for the tester is [`PROXIMITY_TEST_TANISH.md`](PROXIMITY_TEST_TANISH.md); copy its results here.
+**Status: implemented, awaiting hardware verification.** Host tests cover the zone logic, hysteresis, debounce, approach escalation, critical latch, the critical prompt's question and listen window, faults and the button gestures (`pio test -e native`), and the app's alert flow, yes / no keywords and protocol parsing (`ProximityTest.kt`, `YesNoMatcherTest.kt`). No result has been recorded for the rows below yet. **0.7.1 (Phase 4b) changed only the critical prompt:** P.7–P.12 are rewritten and P.18–P.23 are new. The step-by-step sheet for the tester is [`PROXIMITY_TEST_TANISH.md`](PROXIMITY_TEST_TANISH.md); copy its results here.
 
-Flash firmware 0.7.0 **and** install app 0.7.0. The new app hides the proximity controls on older firmware, and older apps ignore the new events.
+Flash firmware 0.7.1 **and** install app 0.7.1 (the spoken yes / no needs both). The new app hides the proximity controls on older firmware, and older apps ignore the new events.
 
-**Button map (0.7.0):**
+**Button map (0.7.1):**
 - **Single tap:** describe. Now decided 400 ms after release (the multi-tap window), so a tap answers ~0.4 s later than in 0.6.x. Serial shows `[BTN] tap: describe (decided N ms after release: multi-tap window)`.
 - **Hold:** question (unchanged). During a prompt it cancels the prompt first.
 - **Triple tap:** proximity mode on/off, always, even during a prompt.
-- **Double tap:** IGNORE, during a critical prompt only.
+- **Single tap during a critical prompt:** yes (SHOW), at any point from the siren until the answer is decided.
+- **Double tap:** nothing (0.7.0 used it for IGNORE).
 
 **Defaults** (Settings → Proximity beeper; stored on the glasses):
 
@@ -174,14 +175,14 @@ Flash firmware 0.7.0 **and** install app 0.7.0. The new app hides the proximity 
 | Fast | 400–250 mm | 6/s, 1320 Hz |
 | Critical | < 250 mm | 8/s, 1760 Hz + one alert/prompt |
 
-Other defaults: hysteresis 50 mm; 3 filtered readings in a row before a prompt; 5 s decision window (paused while speech plays, hard cap 15 s); the next prompt needs the distance back past 300 mm **and** 10 s since the last prompt; a closing speed above 1500 mm/s raises Slow/Medium one zone (never into Critical); ranging budget 33 ms; the mode is **always off at boot**.
+Other defaults: hysteresis 50 mm; 3 filtered readings in a row before a prompt; 4 s listen window for yes / no, 2–8 s (opens only after the question and the Listening earcon have finished; beeps stay silent from the siren until the mic closes); the next prompt needs the distance back past 300 mm **and** 10 s since the last prompt; a closing speed above 1500 mm/s raises Slow/Medium one zone (never into Critical); ranging budget 33 ms; the mode is **always off at boot**.
 
 Serial console (115200 baud, line ending Newline):
 - `beeper [on|off|?]`: toggle / on / off / status. (Not `prox`: a line starting with `p` is the instant tap key.)
 - `live [s]`: distance, zone and closing speed, 10 lines a second.
 - `tap`, `tt`, `ttt`: single / double / triple tap gestures.
 - `crit`: simulate a critical approach (turns the mode on).
-- `set pxslow|pxmed|pxfast|pxcrit|pxhyst <mm>`, `set pxn <n>`, `set pxcool <s>`, `set pxappr <mm/s>`, `set pxwin <s>`, `set pxbudget <ms>`, `set tapgap <ms>`.
+- `set pxslow|pxmed|pxfast|pxcrit|pxhyst <mm>`, `set pxn <n>`, `set pxcool <s>`, `set pxappr <mm/s>`, `set pxlisten <s>` (2–8), `set pxbudget <ms>`, `set tapgap <ms>`.
 
 | # | Step | Pass criterion | Result |
 |---|---|---|---|
@@ -191,14 +192,20 @@ Serial console (115200 baud, line ending Newline):
 | P.4 | **App toggle**: Home switch and Settings switch | The glasses switch (earcon); the app shows the state the glasses report. Reconnect the app: the state is NOT changed by the app | |
 | P.5 | **Zone boundaries vs tape measure.** Glasses on a stand, `live 30`. Move slowly towards each target: a **wall**, a **person**, a **door**. Note the tape distance where the zone changes | Each change (Clear→Slow, Slow→Medium, Medium→Fast, Fast→Critical) within ±50 mm of 1200 / 700 / 400 / 250 mm, for each target | |
 | P.6 | **No flicker at a boundary.** Hold still at 700 mm (and 400 mm) for 30 s | `live` and the beeps show no zone change (no `[PROX] zone` lines) | |
-| P.7 | **Critical → tap = SHOW.** Phone connected. Approach a wall to < 250 mm | Alert siren, then the phone (glasses speaker) says "Object very close. Tap to show, double-tap to ignore." Phone: red CRITICAL card, vibration, TalkBack announcement. Tap within 5 s: photo + distance described on the glasses speaker and shown on the card. History: a `proximity alert` (shown) and a `proximity show` entry | |
-| P.8 | **Critical → double tap = IGNORE** | `[PROX] critical prompt IGNORED`; card "Ignored (double tap)"; beeping continues | |
-| P.9 | **Critical → no choice = timeout** | After ~5 s without speech: `TIMED OUT`; card "Ignored (no choice…)" | |
-| P.10 | **No re-prompt spam.** (a) After P.8/P.9 stay < 250 mm for 60 s. (b) Repeat a prompt, ignore it, step back to ~400 mm and come straight back within 10 s of the prompt. (c) Step back to ~400 mm, wait until 10 s have passed since the prompt, come back | (a) and (b): no new prompt, beeping continues. (c): exactly one new prompt | |
-| P.11 | **Triple tap during a prompt** | Prompt cancelled (`CANCELLED`, card "Cancelled."), mode OFF, "Proximity off." | |
-| P.12 | **Hold during a prompt** | Prompt cancelled, then the normal hold-to-talk question | |
+| P.7 | **Critical → "yes" = SHOW.** Phone connected, quiet room. Approach a wall to < 250 mm, wait for the tone, say "yes" | Siren, then "Something very close. Want to know what it is?" on the glasses, then the Listening earcon. Phone: red CRITICAL card, vibration, TalkBack announcement. Serial `listening for yes / no (4 s)` → `phone heard: YES` → `critical prompt SHOW`. Photo + distance described on the glasses and shown on the card. History: a `proximity alert` (shown, with what was heard) and a `proximity show` entry | |
+| P.8 | **Tap while the question is spoken = yes** | Speech stops at once (barge-in); SHOW as in P.7; no Listening earcon, mic not opened | |
+| P.9 | **Double tap during a prompt does nothing** | `[BTN] double tap: not used`; the listen window still opens; silence then ends it as "Ignored (no answer)" | |
+| P.10 | **No re-prompt spam.** (a) After saying "no" stay < 250 mm for 60 s. (b) Repeat a prompt, ignore it, step back to ~400 mm and come straight back within 10 s of the prompt. (c) Step back to ~400 mm, wait until 10 s have passed since the prompt, come back | (a) and (b): no new prompt, beeping continues. (c): exactly one new prompt | |
+| P.11 | **Triple tap during the question, and again during the listen window** | Prompt cancelled (`CANCELLED`, card "Cancelled."), mic closed, mode OFF, "Proximity off.", no photo | |
+| P.12 | **Hold during the question, and again during the listen window** | Prompt cancelled, then the normal hold-to-talk question | |
 | P.13 | **Beeps pause** while speech plays, while the button is held / a question records, and during the mic test | No beeps in those moments; they resume after. Barge-in (press during speech) still stops speech at once. Mic test recording has no beeps | |
 | P.14 | **ToF unplugged.** Mode on; pull the sensor's SDA (or its 3V3) | Within ~1 s: low falling "sensor fault" earcon once, `[PROX] !! ToF sensor fault`, app Diagnostics → Proximity beeper shows the fault. Re-attach: `[TOF] re-init OK`, `[PROX] ToF sensor recovered`, beeps resume | |
-| P.15 | **Phone disconnected** (Bluetooth off on the phone) | Beeper still works; critical → siren only; SHOW tap → error earcon (no crash) | |
+| P.15 | **Phone disconnected** (Bluetooth off on the phone; also switch it off once during the listen window) | Beeper still works; critical → siren only, no question, no Listening earcon; a tap within 5 s → error earcon (no crash) | |
 | P.16 | **15 min soak.** Mode on, walking around the room, occasional taps and questions | No reset (reset reason stays 1/3, no BROWNOUT), no BLE disconnect, beeps throughout | |
 | P.17 | **Current draw.** USB power meter in the 5 V line, phone connected, idle. Mode off vs on (Clear zone) vs on (Medium zone, beeping) | Record mA for each (no pass/fail; report the numbers). If no meter: write "not measured" | |
+| P.18 | **Quiet "yes"**, 5 times | Report successes of 5 and what was heard on each miss | |
+| P.19 | **Background noise** (TV / traffic video, ~2 m). (a) "yes" 5 times, (b) say nothing 3 times | (a) Report successes of 5. (b) "Ignored (no answer)"; report every false yes and what was heard | |
+| P.20 | **"No"**, also "nahi", "nako", "leave it" | `phone heard: NO`, `IGNORED (said no)`, card "Ignored (said no)", no photo, beeping continues | |
+| P.21 | **Silence**, with a 4 s and an 8 s window (Settings) | "Ignored (no answer)", no photo; no beeps from the siren until the mic closes | |
+| P.22 | **Tap during the listen window** | Mic closes, SHOW as in P.7 | |
+| P.23 | **The mic must not trigger on the question itself.** Quiet room, volume 100 %, silent wearer: 5 times with Speak on Glasses, 3 times with Speak on Phone (phone beside the glasses) | Always "Ignored (no answer)", never a photo; nothing of the question in History → Heard. (The question contains "what", a yes word, so hearing itself would show up as a photo.) | |

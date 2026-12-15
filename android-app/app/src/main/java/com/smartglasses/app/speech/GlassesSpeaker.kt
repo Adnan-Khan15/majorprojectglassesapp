@@ -23,21 +23,26 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 class GlassesSpeaker(private val link: GlassesLink) {
 
-    /** Returns the phone time (elapsedRealtime) when the glasses reported audio started. */
-    suspend fun play(pcm16k: ShortArray): Long = coroutineScope {
+    /**
+     * Returns the phone time (elapsedRealtime) when the glasses reported audio started.
+     * With [toEnd], returns only once they report it finished (or was stopped).
+     */
+    suspend fun play(pcm16k: ShortArray, toEnd: Boolean = false): Long = coroutineScope {
         val caps = link.caps.value ?: error("glasses not connected")
         check(caps.hasSpeechStream) { "these glasses' firmware can't play speech (update it)" }
         val frames = SpeechFramer.frames(pcm16k)
         val window = CreditWindow(caps.ringFrames.takeIf { it > 0 } ?: 16)
         val allowedFlow = MutableStateFlow(window.allowed)
         val playStarted = CompletableDeferred<Long>()
+        val playEnded = CompletableDeferred<Unit>()
         val listener = launch(start = CoroutineStart.UNDISPATCHED) {
             link.events.collect { e ->
                 when {
                     e is GlassesEvent.Credits && e.stream == Frames.STREAM_SPEECH -> { window.grant(e.allowedSeq); allowedFlow.value = window.allowed }
                     e is GlassesEvent.PlayStarted && e.stream == Frames.STREAM_SPEECH -> playStarted.complete(SystemClock.elapsedRealtime())
-                    e is GlassesEvent.PlayDone && e.stream == Frames.STREAM_SPEECH && !playStarted.isCompleted ->
-                        playStarted.completeExceptionally(IllegalStateException("glasses stopped before playing"))
+                    e is GlassesEvent.PlayDone && e.stream == Frames.STREAM_SPEECH ->
+                        if (playStarted.isCompleted) playEnded.complete(Unit)
+                        else playStarted.completeExceptionally(IllegalStateException("glasses stopped before playing"))
                 }
             }
         }
@@ -51,7 +56,9 @@ class GlassesSpeaker(private val link: GlassesLink) {
                 check(link.writeAudioFrame(f)) { "audio write failed (glasses disconnected?)" }
             }
             Log.d(TAG, "streamed ${frames.size} frames (${pcm16k.size / 16} ms of speech) in ${SystemClock.elapsedRealtime() - t0} ms")
-            withTimeout(PLAY_START_TIMEOUT_MS) { playStarted.await() }
+            val startedAt = withTimeout(PLAY_START_TIMEOUT_MS) { playStarted.await() }
+            if (toEnd) withTimeoutOrNull(pcm16k.size / 16 + PLAY_END_MARGIN_MS) { playEnded.await() }
+            startedAt
         } finally {
             listener.cancel()
         }
@@ -61,5 +68,6 @@ class GlassesSpeaker(private val link: GlassesLink) {
         private const val TAG = "GlassesSpeaker"
         private const val CREDIT_TIMEOUT_MS = 5_000L
         private const val PLAY_START_TIMEOUT_MS = 3_000L
+        private const val PLAY_END_MARGIN_MS = 3_000L
     }
 }

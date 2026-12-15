@@ -19,13 +19,25 @@ bool on();
 void setOn(bool on, uint8_t source);
 /** Sends EVT_PROX_STATE with the current state and what last changed it. */
 void sendState();
-/** Main loop: consumes readings, beeps, runs the prompt. */
-void poll(bool buttonDown, bool recording);
+/**
+ * Main loop: consumes readings, beeps, runs the prompt. gesture = button down or a press still
+ * waiting for the multi-tap window. Returns what the main loop must do itself: PROX_ACT_OPEN_MIC
+ * (then listenBegin() or resolve()), PROX_ACT_CLOSE_MIC, PROX_ACT_SHOW (capture; already resolved).
+ */
+prox_act_t poll(bool buttonDown, bool gesture, bool recording);
 
 /** A prompt is pending or shown. */
 bool promptActive();
-/** The alert has played: tap = SHOW, double tap = IGNORE apply. */
+/** The alert has played and the prompt is still open: tap = SHOW. */
 bool promptShown();
+/** The prompt wants the mic open right now. */
+bool listening();
+/** The mic stream for the answer has started. */
+void listenBegin();
+/** CMD_PROX_ASKED: the phone's question has finished playing. */
+void asked();
+/** CMD_PROX_ANSWER: what the phone recognised. */
+void answer(uint8_t a);
 /** Ends the prompt (EVT_PROX_ALERT with the choice if it had been shown). */
 void resolve(prox_choice_t choice);
 

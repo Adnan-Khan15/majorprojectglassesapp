@@ -68,7 +68,7 @@ size_t prox_wire_pack(const prox_wire_t* w, uint8_t* o) {
     o[10] = w->debounce_n;
     o[11] = w->cooldown_s;
     put_u16(o + 12, w->approach_mm_s);
-    o[14] = w->decision_s;
+    o[14] = w->listen_s;
     o[15] = w->budget_ms;
     return PROX_CONFIG_LEN;
 }
@@ -83,7 +83,7 @@ int prox_wire_unpack(const uint8_t* in, size_t len, prox_wire_t* w) {
     w->debounce_n = in[10];
     w->cooldown_s = in[11];
     w->approach_mm_s = get_u16(in + 12);
-    w->decision_s = in[14];
+    w->listen_s = in[14];
     w->budget_ms = in[15];
     return 0;
 }

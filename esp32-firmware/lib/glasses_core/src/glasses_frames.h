@@ -45,6 +45,7 @@ typedef struct {
 #define STREAM_THROUGHPUT 3   // either way: test payload
 #define STREAM_MIC_TEST   4   // up: Diagnostics record-and-play-back
 #define STREAM_IMAGE      5   // up: photo chunks in fast (notify) mode, codec RAW
+#define STREAM_PROX_ANSWER 6  // up: mic audio of a critical prompt's listen window ("yes" / "no")
 typedef struct {
     uint8_t stream;
     uint8_t flags;
@@ -84,17 +85,19 @@ enum {
 #define PROX_SRC_TRIPLE_TAP 1
 #define PROX_SRC_PHONE 2
 #define PROX_SRC_CONSOLE 3
-// Alert phases: 0 = prompt raised (alert tone played), 1-4 = how it ended (same numbers as prox_choice_t).
+// Alert phases: 0 = prompt raised (alert tone played), others = how it ended (same numbers as
+// prox_choice_t). 2 (double tap) and 3 (timeout) were sent by firmware 0.7.0 only; don't reuse them.
+// While the mic listens: EVT_RECORD_START / EVT_RECORD_STOP with STREAM_PROX_ANSWER.
 #define PROX_ALERT_PROMPT 0
 #define PROX_ALERT_SHOW 1
-#define PROX_ALERT_IGNORED 2
-#define PROX_ALERT_TIMEOUT 3
 #define PROX_ALERT_CANCELLED 4
+#define PROX_ALERT_IGNORED_VOICE 5   // said no
+#define PROX_ALERT_NO_ANSWER 6       // silence, nothing recognised, or recognition failed
 #define TOF_LIVE_IMAGE_ID 0xFFFF
 #define MODE_TAP 0
 #define MODE_QUESTION 1
 #define MODE_PHONE 2
-#define MODE_PROXIMITY 3   // SHOW tap during a critical prompt
+#define MODE_PROXIMITY 3   // SHOW (said yes, or a tap) during a critical prompt
 
 // Error codes (EVT_ERROR)
 enum {
@@ -121,6 +124,9 @@ enum {
     CMD_MIC_TEST = 0x0F,         // u8 seconds: record and stream on STREAM_MIC_TEST
     CMD_PROXIMITY = 0x10,        // u8: 0 off, 1 on, 2 query. Answered with EVT_PROX_STATE
     CMD_PROX_CONFIG = 0x11,      // prox_wire_t (PROX_CONFIG_LEN bytes), applied all at once or rejected (ERR_BAD_VALUE)
+    // Critical prompt (FEAT_PROX_VOICE):
+    CMD_PROX_ASKED = 0x12,       // -: the spoken question has finished (on the glasses or the phone); open the mic
+    CMD_PROX_ANSWER = 0x13,      // u8: 0 nothing recognised, 1 yes, 2 no (prox_answer_t)
 };
 enum {
     PARAM_HOLD_MS = 1, PARAM_TOF_SAMPLES = 2, PARAM_MIC_GAIN_X10 = 3, PARAM_CEILING = 4,
@@ -136,7 +142,7 @@ typedef struct {
     uint8_t debounce_n;
     uint8_t cooldown_s;
     uint16_t approach_mm_s;   // 0 = no approach escalation
-    uint8_t decision_s;
+    uint8_t listen_s;         // yes / no listen window, 2-8 s (firmware 0.7.0: decision window)
     uint8_t budget_ms;        // fast ranging timing budget
 } prox_wire_t;
 
@@ -153,6 +159,7 @@ typedef struct {
 #define FEAT_SPEECH_STREAM 0x40  // plays STREAM_SPEECH audio from AUDIO_DOWN with credits
 #define FEAT_HOLD_TO_TALK 0x80   // tap/hold button + STREAM_QUESTION mic audio
 #define FEAT_PROXIMITY 0x100     // proximity beeper: CMD_PROXIMITY / CMD_PROX_CONFIG, EVT_PROX_* / EVT_TOF_FAULT
+#define FEAT_PROX_VOICE 0x200    // critical prompt listens for yes / no: STREAM_PROX_ANSWER, CMD_PROX_ASKED / CMD_PROX_ANSWER
 #define TOF_TYPE_NONE 0
 #define TOF_TYPE_VL53L0X 1
 typedef struct {

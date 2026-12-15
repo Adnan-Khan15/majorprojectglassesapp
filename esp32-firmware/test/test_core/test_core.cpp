@@ -115,6 +115,10 @@ static void test_caps_bytes() {
     caps_pack(&c, b);
     TEST_ASSERT_EQUAL_HEX8(0x01, b[5]);
     TEST_ASSERT_EQUAL_UINT8(1, b[24]);
+    // Firmware 0.7.1: FEAT_PROX_VOICE (0x200).
+    c.features |= FEAT_PROX_VOICE;
+    caps_pack(&c, b);
+    TEST_ASSERT_EQUAL_HEX8(0x03, b[5]);
 }
 
 static void test_seq_wraparound() {
@@ -127,15 +131,16 @@ static void test_seq_wraparound() {
 // ============================ proximity (Phase 4) ============================
 // The same byte string is asserted in android-app FramesTest.kt.
 static void test_prox_wire_bytes() {
-    prox_wire_t w = {1200, 700, 400, 250, 50, 3, 10, 1500, 5, 33};
+    prox_wire_t w = {1200, 700, 400, 250, 50, 3, 10, 1500, 4, 33};
     uint8_t b[PROX_CONFIG_LEN];
     TEST_ASSERT_EQUAL(16, prox_wire_pack(&w, b));
-    const uint8_t want[] = {0xB0, 0x04, 0xBC, 0x02, 0x90, 0x01, 0xFA, 0x00, 0x32, 0x00, 3, 10, 0xDC, 0x05, 5, 33};
+    const uint8_t want[] = {0xB0, 0x04, 0xBC, 0x02, 0x90, 0x01, 0xFA, 0x00, 0x32, 0x00, 3, 10, 0xDC, 0x05, 4, 33};
     TEST_ASSERT_EQUAL_UINT8_ARRAY(want, b, 16);
     prox_wire_t u;
     TEST_ASSERT_EQUAL(0, prox_wire_unpack(b, 16, &u));
     TEST_ASSERT_EQUAL_UINT16(250, u.critical_mm);
     TEST_ASSERT_EQUAL_UINT16(1500, u.approach_mm_s);
+    TEST_ASSERT_EQUAL_UINT8(4, u.listen_s);
     TEST_ASSERT_EQUAL(-1, prox_wire_unpack(b, 15, &u));
 }
 
@@ -169,6 +174,11 @@ static void test_prox_config_validity() {
     prox_default_config(&c);
     c.approach_mm_s = 0;  // escalation off is allowed
     TEST_ASSERT_TRUE(prox_config_valid(&c));
+    TEST_ASSERT_EQUAL_UINT16(4000, c.listen_ms);
+    c.listen_ms = 2000; TEST_ASSERT_TRUE(prox_config_valid(&c));
+    c.listen_ms = 8000; TEST_ASSERT_TRUE(prox_config_valid(&c));
+    c.listen_ms = 1000; TEST_ASSERT_FALSE(prox_config_valid(&c));
+    c.listen_ms = 9000; TEST_ASSERT_FALSE(prox_config_valid(&c));
 }
 
 static void test_prox_zones_default_thresholds() {
@@ -240,9 +250,9 @@ static void test_prox_reprompt_needs_leave_zone_and_cooldown() {
     prox_reset();
     feed(200, 6);
     TEST_ASSERT_TRUE(prox_prompt_active(&ps));
-    prox_prompt_begin(&ps, clk);
+    prox_prompt_begin(&ps, 1, clk);
     uint32_t promptAt = clk;
-    prox_resolve(&ps, PROX_CHOICE_IGNORE, clk + 1000);
+    prox_resolve(&ps, PROX_CHOICE_NO, clk + 1000);
     TEST_ASSERT_EQUAL(PROX_LATCH_WAIT, ps.latch);
     // Stays close for 30 s: keeps beeping, never re-prompted.
     TEST_ASSERT_EQUAL(0, feed(200, 860));
@@ -252,7 +262,7 @@ static void test_prox_reprompt_needs_leave_zone_and_cooldown() {
     // Leaves the zone (past 250 + 50) but comes back within the cooldown: no prompt.
     prox_reset();
     feed(200, 6);
-    prox_prompt_begin(&ps, clk);
+    prox_prompt_begin(&ps, 1, clk);
     promptAt = clk;
     prox_resolve(&ps, PROX_CHOICE_SHOW, clk);
     feed(350, 5);   // left
@@ -261,8 +271,8 @@ static void test_prox_reprompt_needs_leave_zone_and_cooldown() {
     // Only past 250 mm but not past 300 mm, even after the cooldown: still no prompt.
     prox_reset();
     feed(200, 6);
-    prox_prompt_begin(&ps, clk);
-    prox_resolve(&ps, PROX_CHOICE_TIMEOUT, clk);
+    prox_prompt_begin(&ps, 1, clk);
+    prox_resolve(&ps, PROX_CHOICE_NO_ANSWER, clk);
     feed(280, 400);  // 14 s inside the hysteresis band
     TEST_ASSERT_EQUAL(0, feed(200, 10));
     // Left the zone AND cooldown passed: the next approach prompts again.
@@ -319,22 +329,168 @@ static void test_prox_faults_reinit_and_recovery() {
     TEST_ASSERT_EQUAL(0, ps.fail_count);
 }
 
-static void test_prox_decision_window_pauses_during_speech() {
+// ---- the critical prompt: siren -> question -> listen window -> answer ----
+/** Runs the prompt for ms (2 ms loop, like the board); returns the first action that isn't NONE. */
+static prox_act_t run_prompt(uint32_t ms, int speaking, int quiet, int gesture = 0, int connected = 1) {
+    for (uint32_t i = 0; i < ms; i += 2) {
+        clk += 2;
+        prox_prompt_in_t in = {(uint8_t)connected, (uint8_t)speaking, (uint8_t)quiet, (uint8_t)gesture};
+        prox_act_t a = prox_prompt_step(&ps, &cfg, clk, in);
+        if (a != PROX_ACT_NONE) return a;
+    }
+    return PROX_ACT_NONE;
+}
+static void prompt_up(int with_phone = 1) {
     prox_reset();
     feed(200, 6);
-    TEST_ASSERT_FALSE(prox_prompt_tick(&ps, &cfg, clk + 100, 0));  // PENDING: no window yet
-    prox_prompt_begin(&ps, clk);
-    uint32_t t = clk;
-    for (int i = 0; i < 30; i++) { t += 100; TEST_ASSERT_FALSE(prox_prompt_tick(&ps, &cfg, t, 1)); }  // 3 s of speech
-    for (int i = 0; i < 49; i++) { t += 100; TEST_ASSERT_FALSE(prox_prompt_tick(&ps, &cfg, t, 0)); }
-    t += 100;
-    TEST_ASSERT_TRUE(prox_prompt_tick(&ps, &cfg, t, 0));  // 5 s without speech
-    // Hard cap: speech that never ends still times out at 3 x 5 s.
+    prox_prompt_begin(&ps, with_phone, clk);
+}
+/** Up to the open mic. */
+static void prompt_listening() {
+    prompt_up();
+    TEST_ASSERT_EQUAL(PROX_ACT_NONE, run_prompt(2500, 1, 0));
+    prox_prompt_asked(&ps);
+    TEST_ASSERT_EQUAL(PROX_ACT_EARCON, run_prompt(10, 0, 1));
+    TEST_ASSERT_EQUAL(PROX_ACT_OPEN_MIC, run_prompt(10, 0, 1));
+    prox_listen_begin(&ps, clk);
+    TEST_ASSERT_EQUAL(PROX_LATCH_LISTEN, ps.latch);
+}
+/** Up to waiting for the phone's answer. */
+static void prompt_answering() {
+    prompt_listening();
+    TEST_ASSERT_EQUAL(PROX_ACT_CLOSE_MIC, run_prompt(5000, 0, 1));
+    TEST_ASSERT_EQUAL(PROX_LATCH_ANSWER, ps.latch);
+}
+
+static void test_prompt_mic_never_opens_while_the_speaker_plays() {
+    prompt_up();
+    TEST_ASSERT_EQUAL(PROX_ACT_NONE, run_prompt(750, 0, 0));   // siren
+    TEST_ASSERT_EQUAL(PROX_ACT_NONE, run_prompt(3000, 1, 0));  // the question
+    prox_prompt_asked(&ps);                                     // reported, but the tail is still playing
+    TEST_ASSERT_EQUAL(PROX_ACT_NONE, run_prompt(100, 1, 0));
+    TEST_ASSERT_EQUAL(PROX_ACT_NONE, run_prompt(100, 0, 0));
+    TEST_ASSERT_EQUAL(PROX_ACT_EARCON, run_prompt(10, 0, 1));
+    TEST_ASSERT_EQUAL(PROX_ACT_NONE, run_prompt(250, 0, 0));   // the Listening earcon itself
+    TEST_ASSERT_EQUAL(PROX_LATCH_OPENING, ps.latch);
+    TEST_ASSERT_EQUAL(PROX_ACT_OPEN_MIC, run_prompt(10, 0, 1));
+    // A quiet speaker alone isn't enough: the question may be playing on the PHONE.
+    prompt_up();
+    TEST_ASSERT_EQUAL(PROX_ACT_NONE, run_prompt(3000, 0, 1));
+    prox_prompt_asked(&ps);
+    TEST_ASSERT_EQUAL(PROX_ACT_EARCON, run_prompt(10, 0, 1));
+}
+
+static void test_prompt_listen_window_length() {
+    prompt_listening();
+    uint32_t opened = clk;
+    TEST_ASSERT_EQUAL(PROX_ACT_NONE, run_prompt(3990, 0, 1));
+    TEST_ASSERT_EQUAL(PROX_ACT_CLOSE_MIC, run_prompt(20, 0, 1));
+    TEST_ASSERT_UINT32_WITHIN(4, 4000, clk - opened);
+    // The setting is followed.
+    prompt_listening();
+    cfg.listen_ms = 8000;
+    TEST_ASSERT_EQUAL(PROX_ACT_NONE, run_prompt(7990, 0, 1));
+    TEST_ASSERT_EQUAL(PROX_ACT_CLOSE_MIC, run_prompt(20, 0, 1));
+    // Any speech that starts during the window closes the mic at once.
+    prompt_listening();
+    TEST_ASSERT_EQUAL(PROX_ACT_NONE, run_prompt(1000, 0, 1));
+    TEST_ASSERT_EQUAL(PROX_ACT_CLOSE_MIC, run_prompt(2, 1, 0));
+    TEST_ASSERT_EQUAL(PROX_LATCH_ANSWER, ps.latch);
+}
+
+static void test_prompt_answers() {
+    const struct { prox_answer_t a; prox_act_t act; } cases[] = {
+        {PROX_ANSWER_YES, PROX_ACT_SHOW}, {PROX_ANSWER_NO, PROX_ACT_NO}, {PROX_ANSWER_NONE, PROX_ACT_NO_ANSWER}};
+    for (auto& k : cases) {
+        prompt_answering();
+        TEST_ASSERT_EQUAL(PROX_ACT_NONE, run_prompt(1500, 0, 1));  // the phone is recognising
+        prox_prompt_answer(&ps, k.a);
+        TEST_ASSERT_EQUAL(k.act, run_prompt(10, 0, 1));
+    }
+    // An answer is only taken while one is awaited, and doesn't leak into the next prompt.
+    prompt_up();
+    prox_prompt_answer(&ps, PROX_ANSWER_YES);
+    TEST_ASSERT_EQUAL(PROX_ACT_NONE, run_prompt(1000, 0, 1));
+    prompt_answering();
+    prox_prompt_answer(&ps, PROX_ANSWER_YES);
+    prox_resolve(&ps, PROX_CHOICE_SHOW, clk);
+    TEST_ASSERT_EQUAL(PROX_ACT_NONE, run_prompt(1000, 0, 1));
+    ps.latch = PROX_LATCH_PENDING;
+    prox_prompt_begin(&ps, 1, clk);
+    TEST_ASSERT_FALSE(ps.answered);
+    TEST_ASSERT_FALSE(ps.asked);
+}
+
+static void test_prompt_silent_phone_times_out() {
+    // The phone never reports the question (e.g. an older app): 6 s without speech.
+    prompt_up();
+    TEST_ASSERT_EQUAL(PROX_ACT_NONE, run_prompt(3000, 1, 0));
+    TEST_ASSERT_EQUAL(PROX_ACT_NONE, run_prompt(5990, 0, 1));
+    TEST_ASSERT_EQUAL(PROX_ACT_NO_ANSWER, run_prompt(20, 0, 1));
+    // Speech that never ends: hard cap.
+    prompt_up();
+    TEST_ASSERT_EQUAL(PROX_ACT_NONE, run_prompt(14990, 1, 0));
+    TEST_ASSERT_EQUAL(PROX_ACT_NO_ANSWER, run_prompt(20, 1, 0));
+    // The phone never answers.
+    prompt_answering();
+    TEST_ASSERT_EQUAL(PROX_ACT_NONE, run_prompt(11990, 0, 1));
+    TEST_ASSERT_EQUAL(PROX_ACT_NO_ANSWER, run_prompt(20, 0, 1));
+}
+
+static void test_prompt_tap_is_yes_in_every_phase() {
+    TEST_ASSERT_EQUAL(PROX_CHOICE_SHOW, prox_choice_for(PROX_BTN_TAP));
     prox_reset();
     feed(200, 6);
-    prox_prompt_begin(&ps, clk);
-    TEST_ASSERT_FALSE(prox_prompt_tick(&ps, &cfg, clk + 14900, 1));
-    TEST_ASSERT_TRUE(prox_prompt_tick(&ps, &cfg, clk + 15000, 1));
+    TEST_ASSERT_FALSE(prox_prompt_shown(&ps));  // siren not played yet: a tap is an ordinary tap
+    prompt_up();          TEST_ASSERT_TRUE(prox_prompt_shown(&ps));
+    prompt_listening();   TEST_ASSERT_TRUE(prox_prompt_shown(&ps));
+    prompt_answering();   TEST_ASSERT_TRUE(prox_prompt_shown(&ps));
+    prox_resolve(&ps, PROX_CHOICE_SHOW, clk);
+    TEST_ASSERT_FALSE(prox_prompt_shown(&ps));
+    TEST_ASSERT_EQUAL(PROX_LATCH_WAIT, ps.latch);
+
+    // While the press waits for the multi-tap window, nothing else may decide the prompt:
+    // the mic doesn't open...
+    prompt_up();
+    prox_prompt_asked(&ps);
+    TEST_ASSERT_EQUAL(PROX_ACT_NONE, run_prompt(500, 0, 1, 1));
+    TEST_ASSERT_TRUE(prox_prompt_shown(&ps));
+    // ...and a "no" or a timeout arriving meanwhile doesn't beat the tap.
+    prompt_answering();
+    prox_prompt_answer(&ps, PROX_ANSWER_NO);
+    TEST_ASSERT_EQUAL(PROX_ACT_NONE, run_prompt(500, 0, 1, 1));
+    TEST_ASSERT_TRUE(prox_prompt_shown(&ps));
+    // The listen window still ends on time during a press (the mic closes, nothing is decided).
+    prompt_listening();
+    TEST_ASSERT_EQUAL(PROX_ACT_CLOSE_MIC, run_prompt(4100, 0, 1, 1));
+    TEST_ASSERT_TRUE(prox_prompt_shown(&ps));
+}
+
+static void test_prompt_without_phone_is_siren_only() {
+    prompt_up(0);
+    TEST_ASSERT_TRUE(prox_prompt_shown(&ps));   // a tap gives the error earcon
+    TEST_ASSERT_FALSE(prox_beeps_held(&ps));    // beeping goes on
+    prox_prompt_asked(&ps);
+    TEST_ASSERT_EQUAL(PROX_ACT_NONE, run_prompt(4990, 0, 1, 0, 0));  // never EARCON / OPEN_MIC
+    TEST_ASSERT_EQUAL(PROX_ACT_NO_ANSWER, run_prompt(20, 0, 1, 0, 0));
+    // Disconnecting during the window closes the mic and falls back to siren-only.
+    prompt_listening();
+    TEST_ASSERT_EQUAL(PROX_ACT_CLOSE_MIC, run_prompt(2, 0, 1, 0, 0));
+    TEST_ASSERT_FALSE(prox_beeps_held(&ps));
+    TEST_ASSERT_EQUAL(PROX_ACT_NO_ANSWER, run_prompt(5100, 0, 1, 0, 0));
+    prompt_answering();
+    TEST_ASSERT_EQUAL(PROX_ACT_NO_ANSWER, run_prompt(5100, 0, 1, 0, 0));
+}
+
+static void test_prompt_holds_beeps_until_the_mic_has_closed() {
+    prox_reset();
+    TEST_ASSERT_FALSE(prox_beeps_held(&ps));
+    feed(200, 6);         TEST_ASSERT_TRUE(prox_beeps_held(&ps));   // PENDING
+    prompt_up();          TEST_ASSERT_TRUE(prox_beeps_held(&ps));
+    prompt_listening();   TEST_ASSERT_TRUE(prox_beeps_held(&ps));
+    prompt_answering();   TEST_ASSERT_FALSE(prox_beeps_held(&ps));  // still close: warn again
+    prox_resolve(&ps, PROX_CHOICE_NO, clk);
+    TEST_ASSERT_FALSE(prox_beeps_held(&ps));
 }
 
 static void test_prox_beep_rates() {
@@ -396,21 +552,34 @@ static void test_button_tap_double_triple_hold() {
     TEST_ASSERT_EQUAL(BTN_HOLD_RELEASE, level(0, 500));
 }
 
-static void test_triple_tap_during_prompt_cancels_and_toggles() {
-    prox_reset();
-    feed(200, 6);
-    prox_prompt_begin(&ps, clk);
+static void test_triple_tap_and_hold_cancel_the_prompt() {
+    void (*const phases[])() = {[] { prompt_up(); }, prompt_listening, prompt_answering};
+    for (auto setup : phases) {
+        setup();
+        btn_seq_init(&bs); bt = 0;
+        level(1, 80); level(0, 150); level(1, 80); level(0, 150); level(1, 80);
+        btn_action_t a = level(0, 4);
+        TEST_ASSERT_EQUAL(BTN_TRIPLE, a);
+        TEST_ASSERT_EQUAL(PROX_CHOICE_CANCEL, prox_choice_for((prox_btn_t)a));
+        prox_resolve(&ps, prox_choice_for((prox_btn_t)a), clk);  // the board then turns the mode off
+        TEST_ASSERT_FALSE(prox_prompt_active(&ps));
+
+        setup();
+        btn_seq_init(&bs); bt = 0;
+        a = level(1, 600);
+        TEST_ASSERT_EQUAL(BTN_HOLD, a);
+        TEST_ASSERT_EQUAL(PROX_CHOICE_CANCEL, prox_choice_for((prox_btn_t)a));
+        prox_resolve(&ps, prox_choice_for((prox_btn_t)a), clk);
+        TEST_ASSERT_FALSE(prox_prompt_active(&ps));
+    }
+}
+
+static void test_double_tap_means_nothing_to_the_prompt() {
     btn_seq_init(&bs); bt = 0;
-    level(1, 80); level(0, 150); level(1, 80); level(0, 150); level(1, 80);
-    btn_action_t a = level(0, 4);
-    TEST_ASSERT_EQUAL(BTN_TRIPLE, a);
-    TEST_ASSERT_EQUAL(PROX_CHOICE_CANCEL, prox_choice_for((prox_btn_t)a));
-    prox_resolve(&ps, prox_choice_for((prox_btn_t)a), clk);
-    TEST_ASSERT_FALSE(prox_prompt_active(&ps));
-    // The board then turns the mode off, which re-initialises the state.
-    TEST_ASSERT_EQUAL(PROX_CHOICE_SHOW, prox_choice_for(PROX_BTN_TAP));
-    TEST_ASSERT_EQUAL(PROX_CHOICE_IGNORE, prox_choice_for(PROX_BTN_DOUBLE));
-    TEST_ASSERT_EQUAL(PROX_CHOICE_CANCEL, prox_choice_for(PROX_BTN_HOLD));
+    level(1, 80); level(0, 150); level(1, 80);
+    btn_action_t a = level(0, 500);
+    TEST_ASSERT_EQUAL(BTN_DOUBLE, a);  // recognised, so it isn't taken for a tap (= yes)...
+    TEST_ASSERT_EQUAL(0, prox_choice_for((prox_btn_t)a));  // ...but it is no choice
 }
 
 int main(int, char**) {
@@ -435,9 +604,16 @@ int main(int, char**) {
     RUN_TEST(test_prox_reprompt_needs_leave_zone_and_cooldown);
     RUN_TEST(test_prox_approach_escalates_but_never_to_critical);
     RUN_TEST(test_prox_faults_reinit_and_recovery);
-    RUN_TEST(test_prox_decision_window_pauses_during_speech);
+    RUN_TEST(test_prompt_mic_never_opens_while_the_speaker_plays);
+    RUN_TEST(test_prompt_listen_window_length);
+    RUN_TEST(test_prompt_answers);
+    RUN_TEST(test_prompt_silent_phone_times_out);
+    RUN_TEST(test_prompt_tap_is_yes_in_every_phase);
+    RUN_TEST(test_prompt_without_phone_is_siren_only);
+    RUN_TEST(test_prompt_holds_beeps_until_the_mic_has_closed);
     RUN_TEST(test_prox_beep_rates);
     RUN_TEST(test_button_tap_double_triple_hold);
-    RUN_TEST(test_triple_tap_during_prompt_cancels_and_toggles);
+    RUN_TEST(test_triple_tap_and_hold_cancel_the_prompt);
+    RUN_TEST(test_double_tap_means_nothing_to_the_prompt);
     return UNITY_END();
 }

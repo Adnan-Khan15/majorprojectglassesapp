@@ -2,13 +2,14 @@
 // android-app/.../ble/GlassesProtocol.kt).
 #pragma once
 
-#define FW_VERSION_STR "0.7.0"
+#define FW_VERSION_STR "0.7.1"
 #define FW_MAJOR 0
 #define FW_MINOR 7
-#define FW_PATCH 0
+#define FW_PATCH 1
 // v2: versioned 16-byte image header (id + CRC32), ToF sent as an event after the
 // image, COMMAND / EVENT / AUDIO_UP / AUDIO_DOWN. Frame layouts: lib/glasses_core/src/glasses_frames.h
 // 0.7.0 adds proximity mode as optional extras (FEAT_PROXIMITY), still protocol v2.
+// 0.7.1 adds the spoken yes / no to a critical prompt (FEAT_PROX_VOICE), still protocol v2.
 #define PROTOCOL_VERSION 2
 
 #define GLASSES_DEVICE_NAME "SmartGlasses"

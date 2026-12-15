@@ -37,7 +37,7 @@ static void help() {
         "  mic [s]        mic level meter (default 3 s)\n"
         "  tof [n]        n ToF readings (default 10)\n"
         "  set <key> <v>  hold <ms> | tofn <n> | tofb <ms> | micgain <x10> | tapgap <ms>\n"
-        "                 pxslow | pxmed | pxfast | pxcrit | pxhyst <mm> | pxn <n> | pxcool <s> | pxappr <mm/s> | pxwin <s> | pxbudget <ms>\n"
+        "                 pxslow | pxmed | pxfast | pxcrit | pxhyst <mm> | pxn <n> | pxcool <s> | pxappr <mm/s> | pxlisten <s> | pxbudget <ms>\n"
         "  beeper [on|off|?] proximity mode: toggle / on / off / status\n"
         "  live [s]       live distance, zone and closing speed (default 10 s)\n"
         "  tap | tt | ttt single / double / triple tap gesture (as from the button)\n"
@@ -97,7 +97,7 @@ static void setKey(const char* key, long v) {
         else if (!strcmp(key, "pxn")) t.proxDebounceN = v;
         else if (!strcmp(key, "pxcool")) t.proxCooldownS = v;
         else if (!strcmp(key, "pxappr")) t.proxApproachMmS = v;
-        else if (!strcmp(key, "pxwin")) t.proxDecisionS = v;
+        else if (!strcmp(key, "pxlisten") && v >= 2 && v <= 8) t.proxListenS = v;
         else if (!strcmp(key, "pxbudget") && v >= 20 && v <= 100) t.proxBudgetMs = v;
         else { Serial.println("[CON] unknown key or value out of range"); return; }
         prox_config_t c;

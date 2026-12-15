@@ -201,7 +201,19 @@ class SceneDescriber(context: Context, private val scope: CoroutineScope, privat
             SystemClock.elapsedRealtime() - modelStart, attempts, raw)
     }
 
-    /** STT spike: Gemma as a plain transcriber. */
+    /**
+     * Only the words, no photo (the yes / no of a critical prompt). Same recogniser choice as a
+     * hold-to-talk question ([ask]). Returns "" if nothing was recognised.
+     */
+    suspend fun transcribe(audio16k: ShortArray, sttPref: SttEngine, androidStt: AndroidOnDeviceStt): String =
+        withContext(Dispatchers.Default) {
+            if ((sttPref == SttEngine.GEMMA_AUDIO && gemmaHearsAudio) || !androidStt.available) {
+                check(gemmaHearsAudio) { "No speech recogniser available on this phone" }
+                transcribeWithGemma(audio16k)
+            } else androidStt.transcribe(audio16k)
+        }
+
+    /** Gemma as a plain transcriber (also the STT spike). */
     suspend fun transcribeWithGemma(audio16k: ShortArray): String = gemma.transcribe(Wav.write(audio16k, 16000))
 
     /** False only while Gemma is loading; otherwise Gemma or the ML Kit fallback can answer. */

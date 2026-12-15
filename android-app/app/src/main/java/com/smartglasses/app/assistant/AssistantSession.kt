@@ -166,7 +166,9 @@ class AssistantSession(
                         job?.cancel()
                         speech.stopPhone()
                     }
-                    is GlassesEvent.RecordStart -> boardMarks.putIfAbsent(Stage.RECORD_START, now)
+                    // A spoken yes takes its photo without a button: don't count from an older press.
+                    is GlassesEvent.ProxAlert -> if (e.phase == Frames.PROX_ALERT_PROMPT) boardMarks.clear()
+                    is GlassesEvent.RecordStart -> if (e.stream == Frames.STREAM_QUESTION) boardMarks.putIfAbsent(Stage.RECORD_START, now)
                     is GlassesEvent.ButtonUp -> boardMarks.putIfAbsent(Stage.BUTTON_UP, now)
                     is GlassesEvent.PhotoCaptured -> boardMarks.putIfAbsent(Stage.PHOTO_CAPTURED, now)
                     else -> Unit
@@ -182,7 +184,7 @@ class AssistantSession(
             is CaptureEvent.Started -> {
                 if (e.resend) return  // same interaction, photo coming again
                 job?.cancel()  // a new photo supersedes whatever was running
-                // A SHOW tap from a critical proximity prompt is described exactly like a tap; the
+                // SHOW (said yes, or a tap) from a critical proximity prompt is described exactly like a tap; the
                 // mode marks it so ProximityMonitor can put the description on the alert card.
                 arriving = newTimeline(Source.GLASSES, when { e.question -> "question"; e.proximity -> MODE_PROXIMITY_SHOW; else -> "tap" }).apply {
                     boardMarks.forEach { (stage, at) -> mark(stage, at) }
@@ -451,7 +453,7 @@ class AssistantSession(
     }
 
     companion object {
-        /** Timeline / History mode of the photo taken by a SHOW tap during a critical proximity prompt. */
+        /** Timeline / History mode of the photo taken by SHOW (said yes, or a tap) during a critical proximity prompt. */
         const val MODE_PROXIMITY_SHOW = "proximity_show"
         private const val TAG = "AssistantSession"
         private const val PREVIEW_PX = 512

@@ -30,11 +30,16 @@ class TtsEngine(context: Context, private val settings: AppSettings) {
     private val appContext = context.applicationContext
     private val started = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
     private val done = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
+    /** Phone speech that someone waits for to END: finished, failed or stopped. */
+    private val ended = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
     @Volatile var voiceDescription: String = "default"
         private set
 
     /** A failure that a fresh engine may fix. */
     private class TtsFailure(message: String) : Exception(message)
+
+    /** [stopPhone] interrupted the sentence while it was being rendered. Not a fault: don't restart the engine. */
+    class SpeechStopped : Exception("speech was stopped")
 
     private class Instance(val tts: TextToSpeech, val status: CompletableDeferred<Int>) {
         @Volatile var configured = false
@@ -42,7 +47,11 @@ class TtsEngine(context: Context, private val settings: AppSettings) {
 
     private val listener = object : UtteranceProgressListener() {
         override fun onStart(id: String) { started.remove(id)?.complete(Unit) }
-        override fun onDone(id: String) { done.remove(id)?.complete(Unit) }
+        override fun onDone(id: String) { done.remove(id)?.complete(Unit); ended.remove(id)?.complete(Unit) }
+        override fun onStop(id: String, interrupted: Boolean) {
+            done.remove(id)?.completeExceptionally(SpeechStopped())
+            ended.remove(id)?.complete(Unit)
+        }
         @Deprecated("Deprecated in Java")
         override fun onError(id: String) = fail(id, "speech engine error")
         override fun onError(id: String, errorCode: Int) = fail(id, "speech engine error $errorCode")
@@ -68,6 +77,7 @@ class TtsEngine(context: Context, private val settings: AppSettings) {
     private fun fail(id: String, msg: String) {
         started.remove(id)?.completeExceptionally(TtsFailure(msg))
         done.remove(id)?.completeExceptionally(TtsFailure(msg))
+        ended.remove(id)?.complete(Unit)
     }
 
     private fun engineName(i: Instance) = runCatching { i.tts.defaultEngine }.getOrNull() ?: "unknown engine"
@@ -119,18 +129,23 @@ class TtsEngine(context: Context, private val settings: AppSettings) {
         Log.d(TAG, "TTS voice: $voiceDescription")
     }
 
-    /** Speaks on the phone; returns ms until audio actually started. */
-    suspend fun speakOnPhone(text: String): Long {
+    /** Speaks on the phone; returns ms until audio actually started. With [toEnd], returns only once it has ended. */
+    suspend fun speakOnPhone(text: String, toEnd: Boolean = false): Long {
         val t0 = SystemClock.elapsedRealtime()
+        var end = CompletableDeferred<Unit>()
+        var startedMs = 0L
         withEngine { tts ->
             val id = UUID.randomUUID().toString()
+            if (toEnd) end = CompletableDeferred<Unit>().also { ended[id] = it }  // new for each attempt
             val onStart = CompletableDeferred<Unit>().also { started[id] = it }
             val rc = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
-            if (rc != TextToSpeech.SUCCESS) { started.remove(id); throw TtsFailure("Text-to-speech refused the sentence (code $rc)") }
+            if (rc != TextToSpeech.SUCCESS) { started.remove(id); ended.remove(id); throw TtsFailure("Text-to-speech refused the sentence (code $rc)") }
             withTimeoutOrNull(START_TIMEOUT_MS) { onStart.await() }
-                ?: run { started.remove(id); throw TtsFailure("phone speech didn't start") }
+                ?: run { started.remove(id); ended.remove(id); throw TtsFailure("phone speech didn't start") }
+            startedMs = SystemClock.elapsedRealtime() - t0
         }
-        return SystemClock.elapsedRealtime() - t0
+        if (toEnd) withTimeoutOrNull(SPEAK_TIMEOUT_MS) { end.await() }
+        return startedMs
     }
 
     /** Renders [text] to PCM (engine's own sample rate) without playing it. */
@@ -156,5 +171,6 @@ class TtsEngine(context: Context, private val settings: AppSettings) {
         private const val INIT_TIMEOUT_MS = 5_000L
         private const val START_TIMEOUT_MS = 5_000L
         private const val SYNTH_TIMEOUT_MS = 10_000L
+        private const val SPEAK_TIMEOUT_MS = 10_000L
     }
 }

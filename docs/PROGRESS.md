@@ -2,7 +2,7 @@
 
 **Read this first if you are continuing the project.** It records what has been built, why it was built that way, what is verified and what isn't, and exactly what comes next. Keep it updated at the end of every milestone.
 
-*Last updated: 2026-12-14, Phase 4 proximity mode on branch `kshant` (app 0.7.0, firmware 0.7.0): **implemented, awaiting hardware verification**. Before that: 2026-11-19, the first v0.6.0-test results (v0.6.1); all Phase 3 milestones (M0–M8, plus M3.1) are on branch `phase3`.*
+*Last updated: 2026-12-15, Phase 4b on branch `kshant` (app 0.7.1, firmware 0.7.1): a critical prompt is now answered by voice, **implemented, awaiting hardware verification**. Phase 4 proximity mode (0.7.0, 2026-12-14): the same status. Before that: 2026-11-19, the first v0.6.0-test results (v0.6.1); all Phase 3 milestones (M0–M8, plus M3.1) are on branch `phase3`.*
 
 ---
 
@@ -18,7 +18,7 @@
 | v0.6.0-test results (2026-11-19) | Tester: mic, tones, distance, throughput, tap and hold-to-talk all **work**. Problems: **speech on the glasses is too quiet** (tones are fine) and answers take **~8 s**. v0.6.1 adds speech loudness processing; latency CSV requested to find where the 8 s goes |
 | Not yet verified | **Phase 4 proximity mode (all of it, see §10)**, speech loudness fix (v0.6.1), ToF calibration, STT spike, TalkBack pass, R8 release build |
 | Phase 4 branch | `kshant` (work for Phase 4 happens here; never pushed to `main`). Hardware tests by Tanish: [`PROXIMITY_TEST_TANISH.md`](PROXIMITY_TEST_TANISH.md) |
-| Automated tests | 82 Android unit tests, 24 firmware native tests, 5 Python tests, all passing (2026-12-14, Windows 11, JDK 17). The offline APKs are checked for network permissions by `scripts/check-apk-permissions.sh` (pass) |
+| Automated tests | 99 Android unit tests, 31 firmware native tests, 5 Python tests, all passing (2026-12-15, Windows 11, JDK 17). The offline APKs are checked for network permissions by `scripts/check-apk-permissions.sh` (pass) |
 
 **Status words:**
 - *Done (host-tested)*: built and covered by tests that run on a computer.
@@ -317,9 +317,9 @@ docs/                                         PROGRESS.md, PHASE3_PLAN.md, HARDW
 
 ---
 
-## 10. Phase 4: proximity mode (branch `kshant`, app 0.7.0, firmware 0.7.0)
+## 10. Phase 4: proximity mode (branch `kshant`, app 0.7.1, firmware 0.7.1)
 
-**Status: implemented, awaiting hardware verification.** Nothing below has run on the glasses. The host tests pass; everything that needs the board, speaker, sensor, radio or phone is unverified until Tanish runs [`PROXIMITY_TEST_TANISH.md`](PROXIMITY_TEST_TANISH.md) (same criteria as `HARDWARE_TESTS.md` → Phase 4, P.1–P.17).
+**Status: implemented, awaiting hardware verification.** Nothing below has run on the glasses. The host tests pass; everything that needs the board, speaker, sensor, radio or phone is unverified until Tanish runs [`PROXIMITY_TEST_TANISH.md`](PROXIMITY_TEST_TANISH.md) (same criteria as `HARDWARE_TESTS.md` → Phase 4, P.1–P.23).
 
 ### What it does
 - **Triple tap** toggles a proximity beeper that runs entirely on the glasses (works with the phone away). **Always off at boot** (battery); the state is not stored, and the app never turns it on by itself.
@@ -331,10 +331,10 @@ docs/                                         PROGRESS.md, PHASE3_PLAN.md, HARDW
   - < 250 mm: critical
 - **Critical:** 3 consecutive filtered readings below 250 mm.
   1. Alert siren on the glasses, then `EVT_PROX_ALERT`.
-  2. The phone shows a red card, vibrates, announces to TalkBack, and speaks "Object very close. Tap to show, double-tap to ignore."
-  3. The wearer has 5 s to choose (the window is paused while speech plays; hard cap 15 s):
-     - tap = SHOW: photo + accurate ToF, described like a tap, also shown on the card
-     - double tap or timeout = IGNORE
+  2. The phone shows a red card, vibrates, announces to TalkBack, and asks "Something very close. Want to know what it is?"
+  3. Once the question has finished, the glasses play the Listening earcon and stream the mic for 4 s (2–8 s in Settings). The phone recognises the answer:
+     - "yes" (English / Hindi / Marathi words in `YesNoMatcher`), or a tap at any point = SHOW: photo + accurate ToF, described like a tap, also shown on the card
+     - "no", silence, nothing recognised or a recogniser failure = IGNORE
      - triple tap = cancel + mode off
      - hold = cancel + question
   4. Next prompt only after the distance is back past 300 mm **and** 10 s since the last prompt.
@@ -342,23 +342,26 @@ docs/                                         PROGRESS.md, PHASE3_PLAN.md, HARDW
   - single tap = describe, now ~400 ms later (multi-tap window, logged as `decided … ms after release`)
   - hold = question
   - triple tap = proximity on/off
-  - double tap = ignore (prompt only)
+  - single tap during a critical prompt = yes
+  - double tap = nothing (0.7.0: ignore)
 
 ### How it's built
 | Part | Where | Tested by |
 |---|---|---|
-| Zone logic: median-of-3, 50 mm hysteresis, approach speed over ~250 ms (> 1500 mm/s raises Slow/Medium one zone, never into Critical), debounce, critical latch (leave-zone AND cooldown), decision window, sensor-fault counting (earcon at 5 failures, re-init every 10th) | `lib/glasses_core/src/proximity.c` | 11 native tests |
-| Button gestures (tap / double / triple / hold, triple decided at the 3rd release) | `lib/glasses_core/src/button_seq.c` | 2 native tests (incl. triple tap during a prompt) |
+| Zone logic: median-of-3, 50 mm hysteresis, approach speed over ~250 ms (> 1500 mm/s raises Slow/Medium one zone, never into Critical), debounce, critical latch (leave-zone AND cooldown), prompt phases (question, listen window, answer), sensor-fault counting (earcon at 5 failures, re-init every 10th) | `lib/glasses_core/src/proximity.c` | 17 native tests |
+| Button gestures (tap / double / triple / hold, triple decided at the 3rd release) | `lib/glasses_core/src/button_seq.c` | 3 native tests (incl. triple tap, hold and double tap during a prompt) |
 | Continuous ranging (33 ms budget), shared I2C lock with the tap's accurate 5 × 200 ms path (continuous paused and restarted around it), re-init | `src/tof.cpp` | hardware only |
 | Ranging task, beeps, alert, prompt, console (`beeper`, `live`, `tap`/`tt`/`ttt`, `crit`, `set px…`) | `src/prox_mode.cpp`, `src/main.cpp`, `src/console.cpp` | hardware only |
-| Protocol (still v2, capability-flagged): `CMD_PROXIMITY` 0x10, `CMD_PROX_CONFIG` 0x11, `EVT_PROX_STATE` 0x12, `EVT_PROX_ALERT` 0x13, `EVT_TOF_FAULT` 0x14, `EVT_PROX_ZONE` 0x15, `PARAM_TAP_GAP_MS` 7, `FEAT_PROXIMITY` 0x100, CAPS byte 24 = on, `IMG_FLAG_PROXIMITY` 0x10, `MODE_PROXIMITY` 3 | `glasses_frames.h` ↔ `Frames.kt` | same byte strings in `test_core.cpp` and `ProximityTest.kt` |
-| Phone: state mirror + alert flow | `assistant/ProximityTracker.kt` (pure), `ProximityMonitor.kt` | 8 tests in `ProximityTest.kt` (14 in the file with protocol + wording) |
+| Protocol (still v2, capability-flagged): `CMD_PROXIMITY` 0x10, `CMD_PROX_CONFIG` 0x11, `EVT_PROX_STATE` 0x12, `EVT_PROX_ALERT` 0x13, `EVT_TOF_FAULT` 0x14, `EVT_PROX_ZONE` 0x15, `PARAM_TAP_GAP_MS` 7, `FEAT_PROXIMITY` 0x100, CAPS byte 24 = on, `IMG_FLAG_PROXIMITY` 0x10, `MODE_PROXIMITY` 3. 0.7.1: `CMD_PROX_ASKED` 0x12, `CMD_PROX_ANSWER` 0x13, `STREAM_PROX_ANSWER` 6, alert phases 5 (said no) and 6 (no answer), `FEAT_PROX_VOICE` 0x200, and the config's decision byte is now the listen window | `glasses_frames.h` ↔ `Frames.kt` | same byte strings in `test_core.cpp` and `ProximityTest.kt` |
+| Phone: state mirror + alert flow | `assistant/ProximityTracker.kt` (pure), `ProximityMonitor.kt` | `ProximityTest.kt` |
+| Yes / no keywords (whole words, both scripts, a refusal wins) | `ai/YesNoMatcher.kt` | `YesNoMatcherTest.kt` |
 | Wording | `AnswerComposer.CRITICAL_PROMPT`, `proximityToggled`, `criticalAlertText` | `ProximityTest.proximityWording` |
 | UI | Home quick switch + CRITICAL card, Settings → Proximity beeper, Diagnostics → Proximity beeper, History "proximity alert" / "proximity show" | manual |
 
 **Compatibility:**
 - Old app + new firmware: the extra events are ignored, CAPS byte 24 was reserved, and taps work (~0.4 s later).
 - New app + old firmware: no `FEAT_PROXIMITY` flag, so the proximity controls are hidden.
+- 0.7.0 with 0.7.1, either way round: the question can only be answered with a tap. Update both.
 
 ### Also changed
 - **Resends keep their flags:** a resent photo keeps its question/proximity flag. Before this, a resent hold-to-talk photo lost `IMG_FLAG_QUESTION`.
@@ -370,6 +373,9 @@ docs/                                         PROGRESS.md, PHASE3_PLAN.md, HARDW
 | Approach escalation | Stops at FAST; default 1500 mm/s | Only the real filtered distance may raise a critical prompt; 800 mm/s is below walking speed (user decision) |
 | Re-prompt | Leave zone + hysteresis **AND** cooldown | An object that stays close keeps beeping but is never re-prompted (user decision) |
 | Boot state | Always off, not stored | Battery; the wearer turns it on deliberately (user decision) |
+| Who reports that the question has finished | The phone (`CMD_PROX_ASKED`); the board also waits for its own speaker to be silent | With Speak on = Phone the board can't know. The question contains "what", a yes word, so the mic must not hear it |
+| Who decides the prompt | The board; the phone only reports what it heard | One source of truth, and a tap during recognition always wins |
+| Beeps during a prompt | Silent from the siren until the mic closes, then they resume while the phone recognises the answer | The mic must not record beeps, but the object is still close |
 | Console names | `beeper`, `live` (not `prox…`) | A line starting with `p` is the instant tap key |
 | Thresholds over BLE | One atomic `CMD_PROX_CONFIG`, validated on both sides | Separate SET_PARAMs pass through invalid intermediate states |
 
@@ -386,7 +392,8 @@ The full list is in [`TOF_TEST_PROTOCOL.md`](TOF_TEST_PROTOCOL.md), "Proximity m
 - Tap latency with the multi-tap window.
 - Zone accuracy at 33 ms against a tape measure.
 - Flicker at boundaries.
-- Alert, SHOW, IGNORE and timeout on the glasses.
+- Alert, spoken yes / no, silence and tap on the glasses; recognition of quiet speech and in noise; that the mic never hears the question.
+- How long recognising the answer takes on the phone: not measured. The phone gives up after 10 s (= no answer).
 - Beeps pausing around speech and the mic.
 - Fault detection and re-init when the sensor is unplugged.
 - Beeper without the phone.

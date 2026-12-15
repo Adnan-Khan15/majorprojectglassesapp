@@ -1,6 +1,8 @@
 package com.smartglasses.app.assistant
 
 import com.smartglasses.app.ai.AnswerComposer
+import com.smartglasses.app.ai.YesNo
+import com.smartglasses.app.ai.YesNoMatcher
 import com.smartglasses.app.ble.Frames
 import com.smartglasses.app.ble.GlassesEvent
 import com.smartglasses.app.ble.TofReading
@@ -16,22 +18,30 @@ data class ProximityAlert(
     val description: String? = null,
     /** The accurate capture-time reading behind [description]. */
     val describedTof: TofReading? = null,
+    /** What the speech recogniser heard in the listen window ("" = nothing); null = it didn't run. */
+    val heard: String? = null,
 ) {
     enum class Status(val outcome: String) {
-        WAITING("waiting"),          // alert played; the wearer has 5 s to choose
+        WAITING("waiting"),          // alert played; the question is being asked
+        LISTENING("listening"),      // the glasses' mic is open for yes / no
+        CHECKING("checking"),        // mic closed; recognising what was said
         SHOWING("showing"),          // SHOW chosen; photo + description on the way
         SHOWN("shown"),
-        IGNORED("ignored"),          // double tap
-        TIMED_OUT("timed_out"),
+        IGNORED_VOICE("ignored_voice"),  // said no
+        NO_ANSWER("no_answer"),          // silence, nothing recognised, or recognition failed
         CANCELLED("cancelled"),      // triple tap (mode off) or a hold (question)
         LINK_LOST("link_lost"),
     }
-    val finished get() = status != Status.WAITING && status != Status.SHOWING
+    /** No choice yet: yes / no or a tap still counts. */
+    val open get() = status == Status.WAITING || status == Status.LISTENING || status == Status.CHECKING
+    val finished get() = !open && status != Status.SHOWING
 }
 
 data class ProximityUi(
     /** The connected glasses have the beeper (FEAT_PROXIMITY). */
     val supported: Boolean = false,
+    /** They listen for a spoken yes / no to a critical prompt (FEAT_PROX_VOICE). */
+    val voice: Boolean = false,
     val on: Boolean = false,
     val zone: Int? = null,
     val distanceMm: Int? = null,
@@ -39,12 +49,23 @@ data class ProximityUi(
     val sensorFault: Boolean = false,
     val faultLine: String? = null,
     val alert: ProximityAlert? = null,
-)
+) {
+    /** Other speech must wait: the question is playing or the glasses' mic is open. */
+    val holdSpeech get() = voice && (alert?.status == ProximityAlert.Status.WAITING || alert?.status == ProximityAlert.Status.LISTENING)
+}
 
 /** Things [ProximityMonitor] carries out (kept out of the tracker so it is unit-testable). */
 sealed interface ProximityEffect {
     data class Speak(val text: String) : ProximityEffect
     data object Vibrate : ProximityEffect
+    /** Speak the critical question, then report [ProximityTracker.onAsked]. */
+    data class Ask(val alertId: Int, val text: String) : ProximityEffect
+    /** Tell the glasses the question has finished: they open the mic. */
+    data object SendAsked : ProximityEffect
+    /** Run speech-to-text on the listen window, then report [ProximityTracker.onHeard]. */
+    class Recognise(val alertId: Int, val pcm: ShortArray) : ProximityEffect
+    /** Tell the glasses what was said; they decide and report it back (EVT_PROX_ALERT). */
+    data class SendAnswer(val answer: YesNo) : ProximityEffect
     /** TalkBack announcement. */
     data class Announce(val text: String) : ProximityEffect
     /** History entry for a finished alert. */
@@ -60,10 +81,12 @@ class ProximityTracker(private val units: () -> Units = { Units.METRIC }) {
     var ui = ProximityUi()
         private set
     private var nextId = 1
+    /** A button press since the alert: the question must not start any more. */
+    private var pressed = false
 
     fun onCaps(caps: Frames.Caps?): List<ProximityEffect> {
         if (caps == null) return onDisconnected()
-        ui = ui.copy(supported = caps.hasProximity, on = caps.hasProximity && caps.proximityOn)
+        ui = ui.copy(supported = caps.hasProximity, voice = caps.hasProximity && caps.hasProxVoice, on = caps.hasProximity && caps.proximityOn)
         return emptyList()
     }
 
@@ -101,27 +124,62 @@ class ProximityTracker(private val units: () -> Units = { Units.METRIC }) {
             emptyList()
         }
         is GlassesEvent.ProxAlert -> onAlert(e, wallMs)
+        is GlassesEvent.ButtonDown -> { pressed = true; emptyList() }
+        is GlassesEvent.RecordStart -> {
+            if (e.stream == Frames.STREAM_PROX_ANSWER) openAlert()?.let { setAlert(it.copy(status = ProximityAlert.Status.LISTENING)) }
+            emptyList()
+        }
+        is GlassesEvent.RecordStop -> {
+            if (e.stream == Frames.STREAM_PROX_ANSWER) openAlert()?.let { setAlert(it.copy(status = ProximityAlert.Status.CHECKING)) }
+            emptyList()
+        }
         else -> emptyList()
+    }
+
+    private fun openAlert() = ui.alert?.takeIf { it.open }
+    private fun openAlert(id: Int) = openAlert()?.takeIf { it.id == id }
+    private fun setAlert(a: ProximityAlert) { ui = ui.copy(alert = a) }
+
+    /** Should the question of alert [id] still be spoken? Not after a press (barge-in) or a choice. */
+    fun questionWanted(id: Int) = openAlert(id)?.status == ProximityAlert.Status.WAITING && !pressed
+
+    /** The question has finished, was stopped by a press, or couldn't be spoken. */
+    fun onAsked(id: Int): List<ProximityEffect> =
+        if (ui.voice && openAlert(id)?.status == ProximityAlert.Status.WAITING) listOf(ProximityEffect.SendAsked) else emptyList()
+
+    /** The listen window's audio. [speechLikely] false (or no audio at all) = silence: no need to run the recogniser. */
+    fun onAnswerAudio(pcm: ShortArray?, speechLikely: Boolean): List<ProximityEffect> {
+        val a = openAlert() ?: return emptyList()
+        setAlert(a.copy(status = ProximityAlert.Status.CHECKING))
+        return if (pcm == null || !speechLikely) onHeard(a.id, "") else listOf(ProximityEffect.Recognise(a.id, pcm))
+    }
+
+    /** What the recogniser heard; null = it failed, which counts as no answer. */
+    fun onHeard(id: Int, text: String?): List<ProximityEffect> {
+        val a = openAlert(id) ?: return emptyList()
+        setAlert(a.copy(heard = text))
+        return listOf(ProximityEffect.SendAnswer(YesNoMatcher.match(text)))
     }
 
     private fun onAlert(e: GlassesEvent.ProxAlert, wallMs: Long): List<ProximityEffect> {
         if (e.phase == Frames.PROX_ALERT_PROMPT) {
             val out = mutableListOf<ProximityEffect>()
             ui.alert?.takeIf { !it.finished }?.let { out += ProximityEffect.Record(it.copy(status = ProximityAlert.Status.CANCELLED)) }
+            pressed = false
             val alert = ProximityAlert(nextId++, wallMs, e.distanceMm, ProximityAlert.Status.WAITING)
             ui = ui.copy(alert = alert)
             val text = AnswerComposer.criticalAlertText(e.distanceMm, units())
             return out + listOf(
                 ProximityEffect.Vibrate,
                 ProximityEffect.Announce(text),
-                ProximityEffect.Speak(AnswerComposer.CRITICAL_PROMPT),
+                ProximityEffect.Ask(alert.id, AnswerComposer.CRITICAL_PROMPT),
             )
         }
-        val a = ui.alert?.takeIf { it.status == ProximityAlert.Status.WAITING } ?: return emptyList()
+        val a = openAlert() ?: return emptyList()
         val status = when (e.phase) {
             Frames.PROX_ALERT_SHOW -> ProximityAlert.Status.SHOWING
-            Frames.PROX_ALERT_IGNORED -> ProximityAlert.Status.IGNORED
-            Frames.PROX_ALERT_TIMEOUT -> ProximityAlert.Status.TIMED_OUT
+            Frames.PROX_ALERT_IGNORED_VOICE -> ProximityAlert.Status.IGNORED_VOICE
+            Frames.PROX_ALERT_NO_ANSWER, Frames.PROX_ALERT_V070_IGNORED, Frames.PROX_ALERT_V070_TIMEOUT -> ProximityAlert.Status.NO_ANSWER
             Frames.PROX_ALERT_CANCELLED -> ProximityAlert.Status.CANCELLED
             else -> return emptyList()
         }

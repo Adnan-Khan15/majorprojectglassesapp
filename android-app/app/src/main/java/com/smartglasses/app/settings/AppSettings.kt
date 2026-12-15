@@ -78,13 +78,14 @@ class AppSettings(private val prefs: SharedPreferences) {
     val proxCooldownS = int("prox_cooldown_s", 10)
     /** Closing faster than this raises SLOW / MEDIUM one zone; 0 = off. */
     val proxApproachMmS = int("prox_approach_mm_s", 1500)
-    val proxDecisionS = int("prox_decision_s", 5)
+    /** Critical prompt: how long the glasses listen for yes / no (2-8 s). */
+    val proxListenS = int("prox_listen_s", 4)
     val proxBudgetMs = int("prox_budget_ms", 33)
 
     fun proxConfig() = Frames.ProxConfig(
         slowMm = proxSlowMm.value, mediumMm = proxMediumMm.value, fastMm = proxFastMm.value,
         criticalMm = proxCriticalMm.value, hystMm = proxHystMm.value, debounceN = proxDebounceN.value,
-        cooldownS = proxCooldownS.value, approachMmS = proxApproachMmS.value, decisionS = proxDecisionS.value,
+        cooldownS = proxCooldownS.value, approachMmS = proxApproachMmS.value, listenS = proxListenS.value,
         budgetMs = proxBudgetMs.value,
     )
 }

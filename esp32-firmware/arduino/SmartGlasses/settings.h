@@ -22,7 +22,7 @@ struct Settings {
     uint8_t proxDebounceN = 3;    // consecutive filtered readings below critical before a prompt
     uint8_t proxCooldownS = 10;
     uint16_t proxApproachMmS = 1500;  // closing faster than this raises SLOW/MEDIUM one zone (0 = off)
-    uint8_t proxDecisionS = 5;    // decision window of a critical prompt
+    uint8_t proxListenS = 4;      // critical prompt: how long the mic listens for yes / no (2-8)
     uint8_t proxBudgetMs = 33;    // VL53L0X timing budget while ranging continuously
 };
 

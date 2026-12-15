@@ -115,22 +115,51 @@ void setOn(bool want, uint8_t source) {
 }
 
 bool promptActive() { return prox_prompt_active(&st); }
-bool promptShown() { return st.latch == PROX_LATCH_PROMPT; }
+bool promptShown() { return prox_prompt_shown(&st); }
+bool listening() { return st.latch == PROX_LATCH_LISTEN; }
+
+void listenBegin() {
+    prox_listen_begin(&st, millis());
+    Serial.printf("[PROX] listening for yes / no (%u s)\n", cfg.listen_ms / 1000);
+}
+
+void asked() {
+    Serial.printf("[PROX] phone: question finished%s\n", st.latch == PROX_LATCH_PROMPT ? "" : " (no prompt open: ignored)");
+    prox_prompt_asked(&st);
+}
+
+void answer(uint8_t a) {
+    static const char* names[] = {"nothing recognised", "YES", "NO"};
+    Serial.printf("[PROX] phone heard: %s%s\n", a <= PROX_ANSWER_NO ? names[a] : "?",
+                  st.latch == PROX_LATCH_ANSWER ? "" : " (no answer awaited: ignored)");
+    prox_prompt_answer(&st, a <= PROX_ANSWER_NO ? (prox_answer_t)a : PROX_ANSWER_NONE);
+}
+
+static const char* choiceName(prox_choice_t c) {
+    switch (c) {
+        case PROX_CHOICE_SHOW: return "SHOW";
+        case PROX_CHOICE_CANCEL: return "CANCELLED";
+        case PROX_CHOICE_NO: return "IGNORED (said no)";
+        case PROX_CHOICE_NO_ANSWER: return "IGNORED (no answer)";
+    }
+    return "?";
+}
 
 void resolve(prox_choice_t choice) {
     if (!prox_prompt_active(&st)) return;
-    bool shown = st.latch == PROX_LATCH_PROMPT;
-    uint32_t used = st.window_used_ms;
+    bool shown = prox_prompt_shown(&st);
     prox_resolve(&st, choice, millis());
-    static const char* names[] = {"?", "SHOW", "IGNORED", "TIMED OUT", "CANCELLED"};
-    Serial.printf("[PROX] critical prompt %s at %u mm (%s, %lu ms of decision time used)\n",
-                  choice <= 4 ? names[choice] : "?", st.filtered_mm, shown ? "alert had played" : "before the alert",
-                  (unsigned long)used);
+    if (shown) {
+        Serial.printf("[PROX] critical prompt %s at %u mm, %lu ms after the alert\n", choiceName(choice), st.filtered_mm,
+                      (unsigned long)(millis() - st.prompt_at_ms));
+    } else {
+        Serial.printf("[PROX] critical prompt %s at %u mm (before the alert)\n", choiceName(choice), st.filtered_mm);
+    }
     if (shown) sendAlert((uint8_t)choice, st.filtered_mm);
 }
 
-void poll(bool buttonDown, bool recording) {
-    if (!q) return;
+prox_act_t poll(bool buttonDown, bool gesture, bool recording) {
+    if (!q) return PROX_ACT_NONE;
     uint32_t now = millis();
     Reading r;
     while (xQueueReceive(q, &r, 0) == pdTRUE) {
@@ -162,28 +191,38 @@ void poll(bool buttonDown, bool recording) {
         }
         if (o.enter_critical) Serial.printf("[PROX] CRITICAL: %u readings below %u mm (now %u mm)\n", cfg.debounce_n, cfg.critical_mm, o.filtered_mm);
     }
-    if (!active) return;
+    if (!active) return PROX_ACT_NONE;
 
     // Critical prompt. Speech outranks the alert: it waits for speech / recording / a held button.
     if (st.latch == PROX_LATCH_PENDING && !speaker::speaking() && !recording && !buttonDown) {
         if (st.dist_zone == PROX_ZONE_CRITICAL) {
             speaker::earcon(speaker::Earcon::ProxAlert);
-            prox_prompt_begin(&st, now);
-            Serial.printf("[PROX] critical alert at %u mm: tap = show, double tap = ignore (%u s)\n", st.filtered_mm,
-                          cfg.decision_ms / 1000);
+            bool phone = ble::imagesReady();
+            prox_prompt_begin(&st, phone, now);
+            Serial.printf("[PROX] critical alert at %u mm: %s\n", st.filtered_mm,
+                          phone ? "the phone asks; say yes or tap = show" : "phone not connected, siren only");
             sendAlert(PROX_ALERT_PROMPT, st.filtered_mm);
         } else {
             resolve(PROX_CHOICE_CANCEL);  // the object went away before the alert could play
         }
     }
-    if (st.latch == PROX_LATCH_PROMPT && prox_prompt_tick(&st, &cfg, now, speaker::speaking())) resolve(PROX_CHOICE_TIMEOUT);
+    prox_prompt_in_t in = {ble::imagesReady(), speaker::speaking(), !speaker::busy(), gesture};
+    prox_act_t act = prox_prompt_step(&st, &cfg, now, in);
+    switch (act) {
+        case PROX_ACT_EARCON: speaker::earcon(speaker::Earcon::Listening); break;
+        case PROX_ACT_SHOW: resolve(PROX_CHOICE_SHOW); break;
+        case PROX_ACT_NO: resolve(PROX_CHOICE_NO); break;
+        case PROX_ACT_NO_ANSWER: resolve(PROX_CHOICE_NO_ANSWER); break;
+        default: break;
+    }
 
     // Beeps: lowest priority.
-    bool paused = buttonDown || recording || speaker::busy() || st.latch == PROX_LATCH_PENDING;
+    bool paused = buttonDown || recording || speaker::busy() || prox_beeps_held(&st);
     if (!paused && prox_beep_due(&st, now)) {
         prox_beep_t b = prox_beep_for(st.zone);
         speaker::tone(b.hz, b.ms);
     }
+    return act;
 }
 
 bool applyWire(const uint8_t* p, size_t n) {
@@ -192,7 +231,7 @@ bool applyWire(const uint8_t* p, size_t n) {
     Settings s = settings::get();
     s.proxSlowMm = w.slow_mm; s.proxMediumMm = w.medium_mm; s.proxFastMm = w.fast_mm;
     s.proxCriticalMm = w.critical_mm; s.proxHystMm = w.hyst_mm; s.proxDebounceN = w.debounce_n;
-    s.proxCooldownS = w.cooldown_s; s.proxApproachMmS = w.approach_mm_s; s.proxDecisionS = w.decision_s;
+    s.proxCooldownS = w.cooldown_s; s.proxApproachMmS = w.approach_mm_s; s.proxListenS = w.listen_s;
     s.proxBudgetMs = w.budget_ms;
     prox_config_t c;
     settings::toProxConfig(s, &c);
@@ -205,9 +244,9 @@ bool applyWire(const uint8_t* p, size_t n) {
     settings::save();
     cfg = c;
     if (active && budgetChanged) tof::startContinuous(s.proxBudgetMs);
-    Serial.printf("[PROX] settings: <%u/<%u/<%u/<%u mm, hyst %u, N=%u, cooldown %u s, approach %u mm/s, window %u s, budget %u ms\n",
+    Serial.printf("[PROX] settings: <%u/<%u/<%u/<%u mm, hyst %u, N=%u, cooldown %u s, approach %u mm/s, listen %u s, budget %u ms\n",
                   c.slow_mm, c.medium_mm, c.fast_mm, c.critical_mm, c.hyst_mm, c.debounce_n, w.cooldown_s,
-                  c.approach_mm_s, w.decision_s, w.budget_ms);
+                  c.approach_mm_s, w.listen_s, w.budget_ms);
     return true;
 }
 

@@ -25,7 +25,7 @@ void load() {
     s.proxDebounceN = prefs.getUChar("pxn", s.proxDebounceN);
     s.proxCooldownS = prefs.getUChar("pxcd", s.proxCooldownS);
     s.proxApproachMmS = prefs.getUShort("pxa", s.proxApproachMmS);
-    s.proxDecisionS = prefs.getUChar("pxd", s.proxDecisionS);
+    s.proxListenS = prefs.getUChar("pxl", s.proxListenS);
     s.proxBudgetMs = prefs.getUChar("pxb", s.proxBudgetMs);
     prefs.end();
     // Clamp anything out of range (corrupt NVS, older firmware).
@@ -43,7 +43,7 @@ void load() {
         uint8_t budget = s.proxBudgetMs;
         s.proxSlowMm = d.proxSlowMm; s.proxMediumMm = d.proxMediumMm; s.proxFastMm = d.proxFastMm;
         s.proxCriticalMm = d.proxCriticalMm; s.proxHystMm = d.proxHystMm; s.proxDebounceN = d.proxDebounceN;
-        s.proxCooldownS = d.proxCooldownS; s.proxApproachMmS = d.proxApproachMmS; s.proxDecisionS = d.proxDecisionS;
+        s.proxCooldownS = d.proxCooldownS; s.proxApproachMmS = d.proxApproachMmS; s.proxListenS = d.proxListenS;
         s.proxBudgetMs = budget;
     }
 }
@@ -58,7 +58,7 @@ void toProxConfig(const Settings& st, prox_config_t* c) {
     c->debounce_n = st.proxDebounceN;
     c->cooldown_ms = (uint16_t)(st.proxCooldownS * 1000u);
     c->approach_mm_s = st.proxApproachMmS;
-    c->decision_ms = (uint16_t)(st.proxDecisionS * 1000u);
+    c->listen_ms = (uint16_t)(st.proxListenS * 1000u);
 }
 
 void save() {
@@ -78,7 +78,7 @@ void save() {
     prefs.putUChar("pxn", s.proxDebounceN);
     prefs.putUChar("pxcd", s.proxCooldownS);
     prefs.putUShort("pxa", s.proxApproachMmS);
-    prefs.putUChar("pxd", s.proxDecisionS);
+    prefs.putUChar("pxl", s.proxListenS);
     prefs.putUChar("pxb", s.proxBudgetMs);
     prefs.end();
 }

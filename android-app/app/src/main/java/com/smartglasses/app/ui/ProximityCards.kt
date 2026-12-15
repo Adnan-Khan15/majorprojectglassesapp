@@ -73,15 +73,16 @@ fun CriticalAlertCard() {
     val ui by app.proximity.ui.collectAsStateWithLifecycle()
     val a = ui.alert ?: return
     val units = app.settings.units.value
-    val waiting = a.status == ProximityAlert.Status.WAITING
     val bg = if (a.finished) MaterialTheme.colorScheme.errorContainer else Color(0xFFB00020)
     val fg = if (a.finished) MaterialTheme.colorScheme.onErrorContainer else Color.White
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(bg).padding(16.dp)
-            .semantics { liveRegion = LiveRegionMode.Assertive },
+            // TalkBack reads the outcome. Not the open prompt: the phone would say "yes or no" into the
+            // glasses' open mic (the alert itself is announced by ProximityMonitor, the question is spoken).
+            .semantics { if (!a.open) liveRegion = LiveRegionMode.Assertive },
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(if (waiting) "CRITICAL: object very close" else "Critical alert", color = fg,
+        Text(if (a.open) "CRITICAL: object very close" else "Critical alert", color = fg,
             style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
         val dist = if (a.distanceMm in 1..AnswerComposer.MAX_RELIABLE_MM) AnswerComposer.formatDistance(a.distanceMm, units) else "not reliable"
         Text("Distance when the alert went off: $dist", color = fg, style = MaterialTheme.typography.bodyLarge)
@@ -94,11 +95,13 @@ fun CriticalAlertCard() {
 }
 
 private fun statusLine(a: ProximityAlert) = when (a.status) {
-    ProximityAlert.Status.WAITING -> "On the glasses: tap to show, double-tap to ignore."
+    ProximityAlert.Status.WAITING -> "Want to know what it is? Say yes or no after the tone, or tap the glasses button for yes."
+    ProximityAlert.Status.LISTENING -> "Listening: say yes or no, or tap the glasses button for yes."
+    ProximityAlert.Status.CHECKING -> "Checking what you said…"
     ProximityAlert.Status.SHOWING -> "Showing: taking a photo and measuring…"
     ProximityAlert.Status.SHOWN -> if (a.description != null) "Shown:" else "Shown, but the photo couldn't be described."
-    ProximityAlert.Status.IGNORED -> "Ignored (double tap)."
-    ProximityAlert.Status.TIMED_OUT -> "Ignored (no choice within the time)."
+    ProximityAlert.Status.IGNORED_VOICE -> "Ignored (said no)"
+    ProximityAlert.Status.NO_ANSWER -> "Ignored (no answer)"
     ProximityAlert.Status.CANCELLED -> "Cancelled."
     ProximityAlert.Status.LINK_LOST -> "The glasses disconnected during the alert."
 }

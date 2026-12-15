@@ -29,6 +29,8 @@ object Frames {
     const val STREAM_THROUGHPUT = 3
     const val STREAM_MIC_TEST = 4
     const val STREAM_IMAGE = 5
+    /** Mic audio of a critical prompt's listen window ("yes" / "no"). */
+    const val STREAM_PROX_ANSWER = 6
 
     const val TOF_LIVE_IMAGE_ID = 0xFFFF
     const val MODE_TAP = 0
@@ -62,6 +64,10 @@ object Frames {
     const val CMD_PROXIMITY = 0x10
     /** [ProxConfig] (PROX_CONFIG_LEN bytes), applied all at once or rejected with ERR_BAD_VALUE. */
     const val CMD_PROX_CONFIG = 0x11
+    /** The critical prompt's question has finished playing (glasses or phone): the glasses may open the mic. */
+    const val CMD_PROX_ASKED = 0x12
+    /** u8: 0 nothing recognised, 1 yes, 2 no. */
+    const val CMD_PROX_ANSWER = 0x13
     const val PROX_QUERY = 2
 
     const val PROX_SRC_BOOT = 0
@@ -70,9 +76,12 @@ object Frames {
     const val PROX_SRC_CONSOLE = 3
     const val PROX_ALERT_PROMPT = 0
     const val PROX_ALERT_SHOW = 1
-    const val PROX_ALERT_IGNORED = 2
-    const val PROX_ALERT_TIMEOUT = 3
+    /** 2 (double tap) and 3 (timeout): firmware 0.7.0 only. */
+    const val PROX_ALERT_V070_IGNORED = 2
+    const val PROX_ALERT_V070_TIMEOUT = 3
     const val PROX_ALERT_CANCELLED = 4
+    const val PROX_ALERT_IGNORED_VOICE = 5
+    const val PROX_ALERT_NO_ANSWER = 6
     const val PROX_FAR_MM = 8190
     const val ERR_BAD_VALUE = 7
 
@@ -87,6 +96,7 @@ object Frames {
     const val CAPS_LEN = 25
     const val PROX_CONFIG_LEN = 16
     const val FEAT_PROXIMITY = 0x100
+    const val FEAT_PROX_VOICE = 0x200
 
     private fun le(size: Int): ByteBuffer = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
     private fun le(b: ByteArray): ByteBuffer = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN)
@@ -179,6 +189,8 @@ object Frames {
         val hasHoldToTalk get() = features and 0x80 != 0
         /** Firmware 0.7.0+: proximity beeper (CMD_PROXIMITY, EVT_PROX_*). Older firmware: hide the controls. */
         val hasProximity get() = features and FEAT_PROXIMITY != 0
+        /** Firmware 0.7.1+: a critical prompt opens the mic for a spoken yes / no. */
+        val hasProxVoice get() = features and FEAT_PROX_VOICE != 0
         val brownoutReset get() = resetReason == 9
     }
 
@@ -255,7 +267,9 @@ object Frames {
         val slowMm: Int = 1200, val mediumMm: Int = 700, val fastMm: Int = 400, val criticalMm: Int = 250,
         val hystMm: Int = 50, val debounceN: Int = 3, val cooldownS: Int = 10,
         /** Closing faster than this raises SLOW / MEDIUM one zone (never into CRITICAL); 0 = off. */
-        val approachMmS: Int = 1500, val decisionS: Int = 5, val budgetMs: Int = 33,
+        val approachMmS: Int = 1500,
+        /** Critical prompt: how long the glasses listen for yes / no. */
+        val listenS: Int = 4, val budgetMs: Int = 33,
     ) {
         /** Null if the glasses would accept it, otherwise why not (shown in Settings). */
         fun problem(): String? = when {
@@ -266,7 +280,7 @@ object Frames {
             debounceN !in 1..10 -> "Readings before an alert must be 1-10."
             cooldownS !in 1..60 -> "Cooldown must be 1-60 s."
             approachMmS != 0 && approachMmS !in 300..5000 -> "Approach speed must be 300-5000 mm/s, or 0 (off)."
-            decisionS !in 2..30 -> "Decision window must be 2-30 s."
+            listenS !in 2..8 -> "Listen window must be 2-8 s."
             budgetMs !in 20..100 -> "Ranging budget must be 20-100 ms."
             else -> null
         }
@@ -274,13 +288,15 @@ object Frames {
 
     fun cmdProximity(on: Boolean) = cmdU8(CMD_PROXIMITY, if (on) 1 else 0)
     fun cmdProximityQuery() = cmdU8(CMD_PROXIMITY, PROX_QUERY)
+    fun cmdProxAsked() = cmd(CMD_PROX_ASKED)
+    fun cmdProxAnswer(answer: Int) = cmdU8(CMD_PROX_ANSWER, answer)
 
     fun cmdProxConfig(c: ProxConfig): ByteArray = le(1 + PROX_CONFIG_LEN).apply {
         put(CMD_PROX_CONFIG.toByte())
         putShort(c.slowMm.toShort()); putShort(c.mediumMm.toShort()); putShort(c.fastMm.toShort())
         putShort(c.criticalMm.toShort()); putShort(c.hystMm.toShort())
         put(c.debounceN.toByte()); put(c.cooldownS.toByte()); putShort(c.approachMmS.toShort())
-        put(c.decisionS.toByte()); put(c.budgetMs.toByte())
+        put(c.listenS.toByte()); put(c.budgetMs.toByte())
     }.array()
 }
 
@@ -327,7 +343,7 @@ sealed interface GlassesEvent {
     data class ImageAborted(override val boardMs: Long, val imageId: Int, val reason: Int) : GlassesEvent
     /** Proximity mode on/off; [source] = Frames.PROX_SRC_* (boot, triple tap, phone, console). */
     data class ProxState(override val boardMs: Long, val on: Boolean, val source: Int) : GlassesEvent
-    /** Critical prompt: [phase] = Frames.PROX_ALERT_* (0 prompt raised, 1 show, 2 ignored, 3 timed out, 4 cancelled). */
+    /** Critical prompt: [phase] = Frames.PROX_ALERT_* (0 prompt raised, 1 show, 4 cancelled, 5 said no, 6 no answer). */
     data class ProxAlert(override val boardMs: Long, val phase: Int, val distanceMm: Int) : GlassesEvent
     /** ToF sensor fault (true) or recovery (false) while ranging. */
     data class TofFault(override val boardMs: Long, val fault: Boolean, val failures: Int, val reinits: Int) : GlassesEvent
