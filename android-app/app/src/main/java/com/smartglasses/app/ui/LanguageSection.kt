@@ -3,7 +3,6 @@ package com.smartglasses.app.ui
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
-import android.speech.tts.TextToSpeech
 import android.util.Log
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -84,14 +83,23 @@ fun LanguageStatus() {
             else -> "missing (use English commands)"
         }, style = MaterialTheme.typography.bodyMedium)
         if (!voice) {
-            Text("To add the ${lang.english} voice (someone with an internet connection can help): open Text-to-speech, tap the settings icon of the speech engine, " +
-                "then Install voice data, choose ${lang.english} and download it. The names differ a little between phones.", style = MaterialTheme.typography.bodySmall)
+            Text("To add the ${lang.english} voice (needs the internet once; someone can help):\n" +
+                "1. ${if (app.tts.googleInstalled()) "Update" else "Install"} \"Speech Services by Google\" in the Play Store.\n" +
+                "2. Open the Text-to-speech settings with the button below. Choose \"Speech Services by Google\" as the engine and open its settings.\n" +
+                "3. Tap \"Install voice data\", then \"${lang.english} (India)\", and download it.\n" +
+                "4. Come back and tap Check again.\n" +
+                "Afterwards the phone can go back to its own engine: this app uses Google's by itself for a language the other one lacks. " +
+                "Only voices that work without the internet are used. The names differ a little between phones.", style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = { open(context, "com.android.settings.TTS_SETTINGS", Settings.ACTION_ACCESSIBILITY_SETTINGS) }) { Text("Open Text-to-speech settings") }
-            OutlinedButton(onClick = { open(context, TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA, "com.android.settings.TTS_SETTINGS") }) { Text("Install voice data") }
         }
-        if (!hears && app.androidStt.available) {
-            Text("To add ${lang.english} speech recognition, ask the phone to download it. The phone does the download, not this app.", style = MaterialTheme.typography.bodySmall)
-            OutlinedButton(onClick = { app.appScope.launch { app.androidStt.requestDownload(lang); app.androidStt.refreshSupport(); checked++ } }) { Text("Download ${lang.english} recognition") }
+        if (!hears && lang != Lang.EN) {
+            val downloadable = app.androidStt.available && (recognition == null || recognition?.isDownloadable(lang) == true)
+            Text("Voice commands: this phone can't recognise ${lang.english} offline" + (if (downloadable) " yet" else "") +
+                ", so say them in English, for example \"read this\" or \"change language\".", style = MaterialTheme.typography.bodySmall)
+            if (downloadable) {
+                Text("You can ask the phone to download it. The phone does the download, not this app.", style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick = { app.appScope.launch { app.androidStt.requestDownload(lang); app.androidStt.refreshSupport(); checked++ } }) { Text("Download ${lang.english} recognition") }
+            }
         }
         if (!voice || !hears) OutlinedButton(onClick = { checkAgain() }) { Text("Check again") }
     }
@@ -108,8 +116,16 @@ fun LanguageDiagnostics() {
         key(checked) {
             val l = app.languages
             Text("Chosen ${l.chosen.english}: speaks ${l.voice.english}, recognises ${l.recognition.english}, AI answers in ${l.answers.english}")
-            Lang.entries.forEach { Text("Voice ${it.locale}: ${app.tts.voiceName(it) ?: "none offline"}", style = MaterialTheme.typography.bodySmall) }
-            Text("On-device recogniser: ${if (app.androidStt.available) "available" else "not available"}", style = MaterialTheme.typography.bodySmall)
+            Lang.entries.forEach {
+                val hears = when {
+                    !app.androidStt.available -> "no"
+                    recognition == null -> "unknown, the phone didn't say"
+                    recognition?.isInstalled(it) == true -> "yes"
+                    recognition?.isDownloadable(it) == true -> "no, can be downloaded"
+                    else -> "no"
+                }
+                Text("${it.english}: ${app.tts.voiceStatus(it)}; on-device speech recognition: $hears", style = MaterialTheme.typography.bodySmall)
+            }
             val r = recognition
             if (r == null) Text("Recognition languages: the phone didn't say", style = MaterialTheme.typography.bodySmall)
             else {

@@ -1,14 +1,14 @@
 package com.smartglasses.app.lang
 
 import com.smartglasses.app.settings.AppSettings
-import com.smartglasses.app.speech.TtsEngine
-import com.smartglasses.app.voice.AndroidOnDeviceStt
+import com.smartglasses.app.speech.Voices
+import com.smartglasses.app.voice.PhoneRecogniser
 
 /**
  * The chosen language, and what this phone can really do in it. Each part falls back to English by
  * itself: no offline voice -> English speech, no offline recognition -> English commands.
  */
-class Languages(private val settings: AppSettings, private val tts: TtsEngine, private val stt: AndroidOnDeviceStt) {
+class Languages(private val settings: AppSettings, private val tts: Voices, private val stt: PhoneRecogniser) {
     val chosen: Lang get() = settings.language.value
 
     /** The language fixed phrases are spoken in. */

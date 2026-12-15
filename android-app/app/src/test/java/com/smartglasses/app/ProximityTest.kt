@@ -273,12 +273,14 @@ class ProximityTest {
     }
 
     @Test
-    fun otherSpeechWaitsWhileAskingAndListeningOnly() {
+    fun otherSpeechWaitsUntilThePromptIsSettled() {
         val (t, id) = prompted()
         assertTrue(t.ui.holdSpeech)
         t.onAsked(id); t.onEvent(recordStart(), 0)
         assertTrue(t.ui.holdSpeech)
         t.onEvent(recordStop(), 0)
+        assertTrue(t.ui.holdSpeech)
+        t.onEvent(alert(Frames.PROX_ALERT_NO_ANSWER), 0)
         assertFalse(t.ui.holdSpeech)
         val (t2, _) = prompted()
         t2.onCaps(null)  // disconnected: "Glasses disconnected." must not be held back

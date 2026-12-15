@@ -39,6 +39,7 @@ import com.smartglasses.app.settings.CameraRotation
 import com.smartglasses.app.settings.DistanceRegion
 import com.smartglasses.app.settings.Pref
 import com.smartglasses.app.settings.SpeakOn
+import com.smartglasses.app.settings.SpeechLevel
 import com.smartglasses.app.settings.SttEngine
 import com.smartglasses.app.settings.Units
 import kotlinx.coroutines.launch
@@ -116,7 +117,9 @@ fun SettingsScreen() {
                 Slider(value = rate, valueRange = 0.6f..1.6f, steps = 9, onValueChange = { s.speechRate.set((it * 10).toInt() / 10f) },
                     modifier = Modifier.semantics { contentDescription = "Speech rate %.1f".format(rate) })
             }
-            Toggle("Boost speech loudness", "Makes speech on the glasses' small speaker much louder and clearer (recommended)", s.speechBoost)
+            Choice("Speech loudness", s.speechLevel,
+                listOf(SpeechLevel.NORMAL to "Normal", SpeechLevel.LOUD to "Loud", SpeechLevel.EXTRA_LOUD to "Extra loud"))
+            Text("On the glasses' speaker. Louder levels sound denser; if speech crackles, go one level down.", style = MaterialTheme.typography.bodySmall)
             IntSlider("Glasses microphone gain", s.micGainX10, 5..80, 5, { "%.1fx".format(it / 10f) }) {
                 send(Frames.cmdSetParam(Frames.PARAM_MIC_GAIN_X10, it))
             }

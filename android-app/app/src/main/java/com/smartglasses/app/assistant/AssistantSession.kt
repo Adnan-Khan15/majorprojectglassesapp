@@ -193,7 +193,11 @@ class AssistantSession(
                         speech.stopPhone()
                     }
                     // A spoken yes takes its photo without a button: don't count from an older press.
-                    is GlassesEvent.ProxAlert -> if (e.phase == Frames.PROX_ALERT_PROMPT) boardMarks.clear()
+                    is GlassesEvent.ProxAlert -> when (e.phase) {
+                        Frames.PROX_ALERT_PROMPT -> boardMarks.clear()
+                        // The new photo replaces the answer that was waiting for the prompt to end.
+                        Frames.PROX_ALERT_SHOW -> job?.cancel()
+                    }
                     is GlassesEvent.RecordStart -> if (e.stream == Frames.STREAM_QUESTION) boardMarks.putIfAbsent(Stage.RECORD_START, now)
                     is GlassesEvent.ButtonUp -> boardMarks.putIfAbsent(Stage.BUTTON_UP, now)
                     // Busy or no camera: go on with the normal photo instead of waiting.

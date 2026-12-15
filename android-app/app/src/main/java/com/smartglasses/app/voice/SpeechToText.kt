@@ -39,6 +39,13 @@ interface SpeechToText {
     suspend fun transcribe(pcm16k: ShortArray, lang: Lang = Lang.EN): String
 }
 
+/** The phone's own offline recogniser ([AndroidOnDeviceStt]; a fake in tests). */
+interface PhoneRecogniser : SpeechToText {
+    val available: Boolean
+    fun canRecognise(l: Lang): Boolean
+    suspend fun awaitSupport()
+}
+
 /** What the phone's own recogniser reports about its offline languages (BCP-47 tags). */
 data class RecognitionLanguages(val installed: List<String>, val downloadable: List<String>, val pending: List<String>) {
     private fun List<String>.has(l: Lang) = any { it.equals(l.locale, ignoreCase = true) || it.equals(l.code, ignoreCase = true) }
@@ -79,10 +86,10 @@ object AudioCheck {
  * EXTRA_AUDIO_SOURCE (Android 13+). Offline only (EXTRA_PREFER_OFFLINE + the
  * on-device recogniser), so nothing leaves the phone.
  */
-class AndroidOnDeviceStt(private val context: Context) : SpeechToText {
+class AndroidOnDeviceStt(private val context: Context) : PhoneRecogniser {
     override val name = "Android on-device"
 
-    val available: Boolean
+    override val available: Boolean
         get() = Build.VERSION.SDK_INT >= 33 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
 
     private val _languages = MutableStateFlow<RecognitionLanguages?>(null)
@@ -91,9 +98,9 @@ class AndroidOnDeviceStt(private val context: Context) : SpeechToText {
     private val checked = CompletableDeferred<Unit>()
 
     /** Only if the phone says the language is installed for offline use. English is assumed to work. */
-    fun canRecognise(l: Lang) = l == Lang.EN || (available && _languages.value?.isInstalled(l) == true)
+    override fun canRecognise(l: Lang) = l == Lang.EN || (available && _languages.value?.isInstalled(l) == true)
 
-    suspend fun awaitSupport() { withTimeoutOrNull(SUPPORT_TIMEOUT_MS) { checked.await() } }
+    override suspend fun awaitSupport() { withTimeoutOrNull(SUPPORT_TIMEOUT_MS) { checked.await() } }
 
     private fun intent(l: Lang) = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)

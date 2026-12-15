@@ -31,6 +31,7 @@ static void help() {
         "  p              simulate a button tap\n"
         "  h              simulate a 2 s hold-to-talk\n"
         "  big            take one high-res photo (nothing is sent) and one VGA photo after it\n"
+        "  cam [v h]      camera model, size, flip / mirror; with two 0/1 values: try vflip, hmirror (until restart)\n"
         "  caps           status of camera / ToF / speaker / mic, settings\n"
         "  tone [hz] [ms] speaker test tone (default 1000 500)\n"
         "  vol [0-100]    volume, % of ceiling\n"
@@ -126,6 +127,10 @@ static void run(char* cmd) {
     const char* c = argv[0];
     if (!strcmp(c, "?") || !strcmp(c, "list")) help();
     else if (!strcmp(c, "caps")) caps();
+    else if (!strcmp(c, "cam")) {
+        if (argc == 3) camera::setFlip(atoi(argv[1]) != 0, atoi(argv[2]) != 0);
+        camera::printStatus();
+    }
     else if (!strcmp(c, "big")) {
         camera::Shot s;  // both log their size, bytes and free PSRAM
         if (!camera::captureHires(s)) Serial.println("[CAM] no high-res photo");

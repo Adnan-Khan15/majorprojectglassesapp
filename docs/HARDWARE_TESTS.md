@@ -147,18 +147,18 @@ Follow-up in v0.6.1-test: speech loudness processing on the phone (high-pass 300
 ### v0.6.1-test checks
 | # | Step | Expected | Result |
 |---|---|---|---|
-| 6.1.1 | Diagnostics → Speak test sentence, Boost ON vs OFF (Settings) | ON is clearly louder, no crackle or distortion | |
+| 6.1.1 | Replaced by 8.1.4 (the Boost switch is now Speech loudness) | | |
 | 6.1.2 | If still too soft: Settings → ceiling 70 % | Louder; no distortion; no BROWNOUT on the Glasses chip after reconnect | |
 | 6.1.3 | If still too soft: amp GAIN pin → GND (12 dB), ceiling back to 50 % | Louder by ~3 dB | |
 | 6.1.4 | Export Diagnostics → Latency log after 10 hold-to-talk questions; send the CSV | Breakdown of the ~8 s (photo, model, speech) | |
 
 ### v0.7.2 checks: hold-to-talk fix, settings sent on connect
 
-**Status: implemented, awaiting hardware verification.** The tester's serial log (0.7.1) showed a real button hold ending at once (`question hit the 10 s cap`, `stopped after 1 blocks (25 ms)`), while the simulated hold (`h`) worked.
+**Status: hold-to-talk (7.2.1) verified on hardware by Tanish, 2026-12-15; the rest awaits hardware verification.** The tester's serial log (0.7.1) showed a real button hold ending at once (`question hit the 10 s cap`, `stopped after 1 blocks (25 ms)`), while the simulated hold (`h`) worked.
 
 | # | Step | Expected | Result |
 |---|---|---|---|
-| 7.2.1 | Hold the real button, ask, release after ~3 s; 5 times | Records as long as the button is held, no `10 s cap` line, question answered | not measured |
+| 7.2.1 | Hold the real button, ask, release after ~3 s; 5 times | Records as long as the button is held, no `10 s cap` line, question answered | **Works** (Tanish, 2026-12-15) |
 | 7.2.2 | Hold for more than 10 s | Stops at 10 s with the `10 s cap` line, question answered | not measured |
 | 7.2.3 | Ceiling 60 % and mic gain 1.5x in Settings; restart the glasses, reconnect, `caps` | `ceiling 60%`, `mic gain 1.5x` | not measured |
 | 7.2.4 | Raise the ceiling in steps to 70 % (the app's maximum) | Note the highest clean setting; no rattle, no brownout restart | not measured |
@@ -243,3 +243,21 @@ Serial console: `big` takes one high-res and then one VGA photo (nothing is sent
 | R.10 | High-res photo: size, bytes, capture and transfer time; `big`; 5 normal taps afterwards | Report the numbers; VGA still works | 6.7-6.8 | not measured |
 | R.11 | Gemma in Hindi and Marathi: good / okay / bad, fallbacks to English, the "is it safe" question | Report; never "safe" | 7 | not measured |
 | R.12 | Regression: tap, hold, triple tap, proximity, critical prompt, critical prompt during the language question | As in 0.7.2, including the real-button hold (7.2.1) | 7.1-7.6 | not measured |
+
+### v0.8.1 checks: mirrored photos, louder speech, offline Marathi
+
+**Status: implemented, awaiting hardware verification.** Tester's findings with 0.8.0 (Tanish, 2026-12-15): photos are mirrored left-right and reading returns garbage; speech should be louder; Hindi works (speech and answers); Marathi isn't spoken (Samsung's engine has no Marathi voice).
+
+| # | Step | Pass criterion | Result |
+|---|---|---|---|
+| 8.1.1 | Boot log, then `cam` | Copy the sensor line. The flips read back equal the default for the sensor | not measured |
+| 8.1.2 | Tap on a printed bottle or box | The photo in History reads normally and is the right way up; the text is read out | not measured |
+| 8.1.3 | High-res photo of a medicine strip, then `cam` | Not mirrored; `cam` shows 640x480 and the same flips as before | not measured |
+| 8.1.4 | Ceiling 70 %; the same sentence at normal, loud and extra loud | Each level is louder; note any crackling, rattle or brownout | not measured |
+| 8.1.5 | Install "Speech Services by Google" and its Marathi voice, then Check again | Diagnostics: Marathi has Google's engine and an offline voice; English and Hindi keep the phone's own if it has offline voices. Marathi is spoken | not measured |
+| 8.1.6 | Airplane mode, Bluetooth back on: tap in Marathi, Hindi and English | All three speak in their own voice | not measured |
+| 8.1.7 | Speak on Phone: something with English and Marathi parts; press Stop in the middle | Parts in order, no overlap; Stop ends all of it | not measured |
+| 8.1.8 | Regression: tap, hold-to-ask, triple tap, proximity, critical "yes" | As in 0.7.2 | not measured |
+| 8.1.9 | Proximity on, in English, Hindi and Marathi: tap, hold-to-ask | Same language, same voice and on the glasses, as with proximity off | not measured |
+| 8.1.10 | Critical prompt answered with "yes", "हाँ" and "हो", each in its language, 5 times; then "no", "नहीं", "नको" | Photo and description after a yes, `IGNORED (said no)` after a no. Report successes and what was heard (History) | not measured |
+| 8.1.11 | Say yes to a prompt while an answer is being worked out; then tap again | Both descriptions come from the glasses, not the phone; beeps continue afterwards | not measured |

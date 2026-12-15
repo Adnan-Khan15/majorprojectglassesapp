@@ -51,8 +51,11 @@ data class ProximityUi(
     val faultLine: String? = null,
     val alert: ProximityAlert? = null,
 ) {
-    /** Other speech must wait: the question is playing or the glasses' mic is open. */
-    val holdSpeech get() = voice && (alert?.status == ProximityAlert.Status.WAITING || alert?.status == ProximityAlert.Status.LISTENING)
+    /**
+     * Other speech must wait: the question is playing, the glasses' mic is open, or the answer is being
+     * recognised (after a yes, whatever had started would be cut off by the new photo).
+     */
+    val holdSpeech get() = voice && alert?.open == true
 }
 
 /** Things [ProximityMonitor] carries out (kept out of the tracker so it is unit-testable). */

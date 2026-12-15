@@ -122,12 +122,12 @@ class GemmaVision(private val cacheDir: File) {
         return run(Prompts.QUESTION_SYSTEM, Contents.of(*parts.toTypedArray()), if (lang == Lang.EN) 128 else 256, onFirstOutput)
     }
 
-    /** STT spike: transcription only. */
-    suspend fun transcribe(wav: ByteArray): String {
+    /** Transcription only. */
+    suspend fun transcribe(wav: ByteArray, lang: Lang): String {
         check(audioSupported) { "Gemma's audio input isn't available on this phone" }
         return run(
             "You transcribe speech exactly.",
-            Contents.of(Content.AudioBytes(wav), Content.Text("Write down exactly what is said in this audio, in English. Output only the words.")),
+            Contents.of(Content.AudioBytes(wav), Content.Text(Prompts.transcribe(lang))),
             64, {},
         ).trim()
     }
@@ -154,6 +154,10 @@ object Prompts {
     fun fillMedicine(ocrText: String) = "Text read from a medicine label:\n\"\"\"\n${ocrText.take(800)}\n\"\"\"\n" +
         "Reply with ONLY one JSON object: {\"name\": the medicine's name copied exactly from the text, \"form\": one of tablet, capsule, syrup, cream, ointment, gel, drops, injection copied exactly from the text}. " +
         "Use \"\" for anything that is not in the text. No numbers."
+
+    fun transcribe(lang: Lang) = if (lang == Lang.EN) "Write down exactly what is said in this audio, in English. Output only the words."
+        else "The speaker in this audio speaks ${lang.english} (${lang.native}) or English. Write down exactly what is said. " +
+            "Write ${lang.english} words in Devanagari script. Do not translate. Output only the words."
 
     private fun inLanguage(lang: Lang) = "${lang.english} (${lang.native}), in Devanagari script; brand names may stay in English letters"
 

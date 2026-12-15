@@ -6,10 +6,11 @@ import android.graphics.Matrix
 import java.io.ByteArrayOutputStream
 
 /**
- * Turns the glasses' photo upright. The OV2640 can only mirror/flip, not rotate by
+ * Turns the glasses' photo upright. The camera sensor can only mirror/flip, not rotate by
  * 90°, so this is done on the phone, once, as soon as the photo arrives: OCR, Gemma
  * (and its left/right grid positions), the result card and History all see the
- * upright photo.
+ * upright photo. It only turns. A mirrored photo is fixed in the firmware (camera_flip.h,
+ * one setting per sensor), never here.
  */
 object PhotoRotation {
     private const val JPEG_QUALITY = 92

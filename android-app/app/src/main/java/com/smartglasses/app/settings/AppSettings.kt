@@ -12,6 +12,8 @@ enum class Units { METRIC, IMPERIAL }
 enum class AnswerLength { BRIEF, DETAILED }
 /** Which of the model's 3x3 grid cells count as "in the ToF cone" (see docs/TOF_TEST_PROTOCOL.md). */
 enum class DistanceRegion { CENTER_ONLY, CENTER_COLUMN }
+/** How hard speech is compressed for the glasses' small speaker. The peaks never pass the ceiling. */
+enum class SpeechLevel { NORMAL, LOUD, EXTRA_LOUD }
 enum class SttEngine { GEMMA_AUDIO, ANDROID_ON_DEVICE }
 /** Clockwise rotation that makes the glasses' photos upright (depends on how the camera is mounted). */
 enum class CameraRotation(val degrees: Int) { NONE(0), CW_90(90), CW_180(180), CW_270(270) }
@@ -50,8 +52,8 @@ class AppSettings(private val prefs: SharedPreferences) {
     /** Glasses microphone gain x10 (10 = 1.0x). */
     val micGainX10 = int("mic_gain_x10", 10)
     val speechRate = float("speech_rate", 1.0f)
-    /** Compress + normalise speech for the glasses' small speaker (much louder at the same ceiling). */
-    val speechBoost = bool("speech_boost", true)
+    /** Average loudness of speech at the same ceiling, see audio/SpeechLoudness. */
+    val speechLevel = enum("speech_level", SpeechLevel.LOUD)
     val units = enum("units", Units.METRIC)
     val answerLength = enum("answer_length", AnswerLength.BRIEF)
     val holdMs = int("hold_ms", 500)

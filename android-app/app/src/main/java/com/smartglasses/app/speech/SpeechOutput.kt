@@ -5,8 +5,8 @@ import android.util.Log
 import com.smartglasses.app.audio.Resampler
 import com.smartglasses.app.audio.SpeechLoudness
 import com.smartglasses.app.ble.Frames
-import com.smartglasses.app.ble.GlassesLink
 import com.smartglasses.app.ble.LinkState
+import com.smartglasses.app.lang.Lang
 import com.smartglasses.app.lang.SpeechPart
 import com.smartglasses.app.lang.Utterance
 import com.smartglasses.app.metrics.InteractionTimeline
@@ -39,9 +39,9 @@ data class SpeechResult(
  * returns when the first piece starts, the rest follows until it ends or something stops it.
  */
 class SpeechOutput(
-    private val tts: TtsEngine,
+    private val tts: Voices,
     private val glasses: GlassesSpeaker,
-    private val link: GlassesLink,
+    private val link: SpeechLink,
     private val settings: AppSettings,
     private val scope: CoroutineScope,
 ) {
@@ -50,7 +50,7 @@ class SpeechOutput(
     /** The pieces of a long read-out that are still to come. */
     @Volatile private var tail: Job? = null
 
-    val voiceDescription get() = tts.voiceDescription
+    val voiceDescription get() = tts.voiceStatus(Lang.EN)
 
     private fun glassesCanSpeak() =
         link.state.value is LinkState.Connected && link.caps.value?.hasSpeechStream == true
@@ -58,7 +58,7 @@ class SpeechOutput(
     private val held = MutableStateFlow<Set<String>>(emptySet())
 
     /**
-     * While a critical prompt asks its question and listens, other speech waits (an answer still
+     * From a critical prompt's question until its answer is settled, other speech waits (an answer still
      * being worked out, "AI ready."): it would talk over the question or into the open mic. The
      * language question does the same; [who] keeps the two apart.
      */
@@ -110,14 +110,15 @@ class SpeechOutput(
         }
         return try {
             coroutineScope {
-                val phoneJob = if (want == SpeakOn.BOTH && gate()) async { runCatching { tts.speakOnPhone(parts, toEnd) } } else null
                 val resampled = parts.map { p -> tts.synthesize(p).let { Resampler.resample(it.samples, it.sampleRate, 16000) } }
                     .let { all -> ShortArray(all.sumOf { it.size }).also { out -> var at = 0; all.forEach { it.copyInto(out, at); at += it.size } } }
                 // Small speaker: make speech loud and clear (see SpeechLoudness). The glasses'
                 // volume ceiling still applies on top.
-                val pcm16 = if (settings.speechBoost.value) SpeechLoudness.process(resampled) else resampled
+                val pcm16 = SpeechLoudness.process(resampled, settings.speechLevel.value)
                 timeline?.mark(Stage.TTS_READY)
                 if (!gate()) return@coroutineScope NOT_WANTED
+                // Only now: speaking on the phone empties the voice engine's queue, and with it anything still being rendered.
+                val phoneJob = if (want == SpeakOn.BOTH) async { runCatching { tts.speakOnPhone(parts, toEnd) } } else null
                 val startedAt = glasses.play(pcm16, toEnd) { onStarted("glasses", it - t0) }
                 timeline?.mark(Stage.PLAY_STARTED, startedAt)
                 phoneJob?.await()
@@ -139,6 +140,8 @@ class SpeechOutput(
         timeline?.mark(Stage.TTS_READY, t0 + ms)
         timeline?.mark(Stage.PLAY_STARTED, t0 + ms)
         SpeechResult("phone", if (toEnd) ms else SystemClock.elapsedRealtime() - t0, note)
+    } catch (e: TtsEngine.SpeechStopped) {
+        STOPPED
     } catch (e: Exception) {
         SpeechResult("nowhere", null, "speech failed: ${e.message}" + (note?.let { "; before that: $it" } ?: ""))
     }
@@ -155,8 +158,8 @@ class SpeechOutput(
 
     companion object {
         private const val TAG = "SpeechOutput"
-        /** Longer than any question + listen window; only guards against a hold that is never released. */
-        private const val HOLD_MAX_MS = 25_000L
+        /** Longer than any question + listen window + recognition (the glasses give up after 40 s); only guards against a hold that is never released. */
+        private const val HOLD_MAX_MS = 45_000L
         /** [hold]'s name for the language question, which is asked twice and so takes longer. */
         const val HOLD_LANGUAGE = "language"
         private const val HOLD_LANGUAGE_MAX_MS = 100_000L

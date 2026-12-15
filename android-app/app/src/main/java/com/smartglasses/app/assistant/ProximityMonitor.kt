@@ -18,6 +18,7 @@ import com.smartglasses.app.lang.Languages
 import com.smartglasses.app.lang.Utterance
 import com.smartglasses.app.metrics.InteractionTimeline
 import com.smartglasses.app.settings.AppSettings
+import com.smartglasses.app.settings.SttEngine
 import com.smartglasses.app.speech.SpeechOutput
 import com.smartglasses.app.voice.AndroidOnDeviceStt
 import com.smartglasses.app.voice.AudioCheck
@@ -128,7 +129,14 @@ class ProximityMonitor(
     /** Any failure counts as no answer: logged, never thrown. */
     private suspend fun recognise(fx: ProximityEffect.Recognise) {
         val heard = try {
-            withTimeout(RECOGNISE_TIMEOUT_MS) { describer.transcribe(fx.pcm, settings.sttEngine.value, androidStt, languages.recognition) }
+            withTimeout(RECOGNISE_TIMEOUT_MS) { 
+                YesNoRecogniser.hear(
+                    chosen = languages.chosen,
+                    phone = if (androidStt.available) YesNoRecogniser.Phone(androidStt::canRecognise) { androidStt.transcribe(fx.pcm, it) } else null,
+                    preferModel = settings.sttEngine.value == SttEngine.GEMMA_AUDIO,
+                    model = if (describer.gemmaHearsAudio) { l -> describer.transcribeWithGemma(fx.pcm, l) } else null,
+                )
+            }
         } catch (e: TimeoutCancellationException) {
             Log.w(TAG, "recognising the answer took over ${RECOGNISE_TIMEOUT_MS / 1000} s")
             null

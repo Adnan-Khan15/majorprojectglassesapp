@@ -92,10 +92,10 @@ The firmware and the app go together: install both from the same release.
 | MAX98357A amp | **BCLK → D4** (GPIO5), **LRC → D5** (GPIO6), **DIN → D3** (GPIO4), **VIN → 5V**, GND → GND | 1 W / 8 Ω speaker on the amp's + and − |
 | VL53L0X distance sensor | **SDA → D10** (GPIO9), **SCL → D8** (GPIO7), VIN → 3V3, GND → GND | |
 | Microphone | onboard PDM mic (GPIO42/41) | nothing to wire |
-| Camera | onboard OV2640/OV3660 | mounted upside down; the firmware flips the image |
+| Camera | onboard OV2640/OV3660 | mounted turned; the firmware sets flip and mirror for each sensor model (`camera_flip.h`), the phone turns the photo the last 90° |
 
 - **No microSD card.** GPIO7/8/9 and GPIO21 are also the Sense board's SD-card lines.
-- **Loudness** is capped in software at **50 % of full scale** (volume is a % of that ceiling) to protect the speaker. The app's slider stops at **70 %**, calculated as about 0.8 W into 8 Ω with the amp's default 9 dB gain (not measured); with GAIN tied to GND keep it at 50 %. The amp's **VIN must be on 5V**: on 3V3 it's much quieter. The amp's **GAIN** pin sets the boost (floating 9 dB; to GND 12 dB; via 100 kΩ to GND 15 dB).
+- **Loudness** is capped in software at **50 % of full scale** (volume is a % of that ceiling) to protect the speaker. The app's slider stops at **70 %**, calculated as about 0.8 W into 8 Ω with the amp's default 9 dB gain (not measured); with GAIN tied to GND keep it at 50 %. **Settings → Speech loudness** (normal / loud / extra loud, default loud) raises the average level of speech without raising its peaks. The amp's **VIN must be on 5V**: on 3V3 it's much quieter. The amp's **GAIN** pin sets the boost (floating 9 dB; to GND 12 dB; via 100 kΩ to GND 15 dB).
 - **Recommended:** 100 µF across the amp's VIN–GND. Speaker current peaks can dip the supply; the app shows a warning if the glasses last restarted from a brownout.
 - Pins are defined in [`include/pins.h`](esp32-firmware/include/pins.h).
 
@@ -181,13 +181,13 @@ esp32-firmware/
 
 ### Serial console (115200 baud)
 
-`p` tap · `h` 2 s hold-to-talk · `caps` · `tone 1000 500` · `vol 100` · `ceil 50` · `mic 3` (level meter) · `tof 10` · `set hold|tofn|tofb|micgain <v>` · `?`
+`p` tap · `h` 2 s hold-to-talk · `big` (one high-res photo) · `cam` (sensor model, photo size, flip / mirror) · `caps` · `tone 1000 500` · `vol 100` · `ceil 50` · `mic 3` (level meter) · `tof 10` · `set hold|tofn|tofb|micgain <v>` · `?`
 
 ---
 
 ## Testing
 
-- **Automated** (computer only): 64 Android unit tests, 10 firmware native tests and 4 Python tests. They cover the protocol bytes, ADPCM golden vectors, photo reassembly (including lost chunks and CRC), the model store state machine, the answer composer (distance rules, rounding, units, safety wording, centre rule), the JSON contract, the mic stream, history export, calibration and the scripts.
+- **Automated** (computer only): 212 Android unit tests, 39 firmware native tests and 5 Python tests. They cover the protocol bytes, ADPCM golden vectors, photo reassembly (including lost chunks and CRC), the model store state machine, the answer composer (distance rules, rounding, units, safety wording, centre rule), the JSON contract, the mic stream, history export, calibration and the scripts.
 - **On hardware:** [docs/HARDWARE_TESTS.md](docs/HARDWARE_TESTS.md) (per milestone, with expected output), [docs/TOF_TEST_PROTOCOL.md](docs/TOF_TEST_PROTOCOL.md) (distance accuracy) and [docs/STT_SPIKE.md](docs/STT_SPIKE.md) (speech recognition).
 
 ---
@@ -198,6 +198,8 @@ esp32-firmware/
 |---|---|
 | Stuck on "Looking…" | Serial should show `advertising started … ok`. Make sure nothing else (e.g. nRF Connect) is connected to the glasses |
 | Speaker very quiet | Settings → volume 100 %. Check the amp's VIN is on **5V** and how GAIN is wired. Try the ceiling at 70 % (Diagnostics tones) and listen for distortion |
+| Photos are mirrored or upside down | Serial `cam` shows the sensor and its flips. `cam 0 1` (vflip, hmirror) tries another setting until the next restart; the right one belongs in `camera_flip.h` |
+| No Marathi (or Hindi) voice | Install "Speech Services by Google" and download the voice in its settings. The app uses it by itself if the phone's own engine has no offline voice. Diagnostics → Voices and recognition languages shows what was found |
 | Glasses restart while speaking | Brownout: lower the ceiling, add 100 µF at the amp, use a stronger supply |
 | "I couldn't get a reliable distance" | The VL53L0X reads about 5 cm – 1.2 m, straight ahead, and struggles with dark or shiny surfaces. Diagnostics → live reading |
 | "I didn't catch that" | Speak after the rising beep; check Diagnostics → mic level; raise Settings → Glasses microphone gain |

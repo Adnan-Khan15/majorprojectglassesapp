@@ -8,6 +8,7 @@
 #include "glasses_frames.h"
 #include "proximity.h"
 #include "button_seq.h"
+#include "camera_flip.h"
 #include "elapsed.h"
 #include "menu_mode.h"
 #include "jpeg_size.h"
@@ -697,6 +698,41 @@ static void test_jpeg_size_from_the_picture() {
     TEST_ASSERT_FALSE(jpeg_size(noSof, sizeof noSof, &w, &h));
 }
 
+// ---- 0.8.1: photos must be turned, never mirrored ----
+
+/** The sensor's own picture of a 3 x 3 scene whose cells are numbered 0-8, after its flips. */
+static void sensor_photo(uint16_t pid, cam_flip_t f, int out[3][3]) {
+    for (int r = 0; r < 3; r++) for (int c = 0; c < 3; c++) {
+        // The wearer's upright scene seen by a camera mounted 90 degrees off: undone by [sensor turned 180] + [phone 90 clockwise].
+        bool v = f.vflip != (pid == CAM_PID_OV3660);  // the OV3660 starts out flipped vertically
+        int sr = v ? 2 - r : r, sc = f.hmirror ? 2 - c : c;
+        out[r][c] = (2 - sc) * 3 + sr;                // scene turned 90 degrees clockwise on the bare OV2640
+    }
+}
+
+static void phone_turns_90_clockwise(const int in[3][3], int out[3][3]) {
+    for (int r = 0; r < 3; r++) for (int c = 0; c < 3; c++) out[r][c] = in[2 - c][r];
+}
+
+static bool upright(uint16_t pid, cam_flip_t f, int& topLeft, int& topRight) {
+    int raw[3][3], seen[3][3];
+    sensor_photo(pid, f, raw);
+    phone_turns_90_clockwise(raw, seen);
+    topLeft = seen[0][0]; topRight = seen[0][2];
+    for (int r = 0; r < 3; r++) for (int c = 0; c < 3; c++) if (seen[r][c] != r * 3 + c) return false;
+    return true;
+}
+
+static void test_photos_are_not_mirrored_on_either_sensor() {
+    int l, r;
+    TEST_ASSERT_TRUE(upright(CAM_PID_OV2640, cam_flip_for(CAM_PID_OV2640), l, r));
+    TEST_ASSERT_TRUE(upright(CAM_PID_OV3660, cam_flip_for(CAM_PID_OV3660), l, r));
+    // 0.8.0 and older set both flips on every sensor: on an OV3660 left and right are swapped, the top stays on top.
+    TEST_ASSERT_FALSE(upright(CAM_PID_OV3660, (cam_flip_t){1, 1}, l, r));
+    TEST_ASSERT_EQUAL(2, l);
+    TEST_ASSERT_EQUAL(0, r);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_crc32_check_value);
@@ -737,5 +773,6 @@ int main(int, char**) {
     RUN_TEST(test_menu_always_ends);
     RUN_TEST(test_menu_mic_waits_for_a_silent_speaker);
     RUN_TEST(test_jpeg_size_from_the_picture);
+    RUN_TEST(test_photos_are_not_mirrored_on_either_sensor);
     return UNITY_END();
 }

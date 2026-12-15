@@ -1,6 +1,6 @@
-# Reading and language: hardware test sheet (firmware 0.8.0 + app 0.8.0)
+# Reading and language: hardware test sheet (firmware 0.8.1 + app 0.8.1)
 
-For: whoever has the glasses (Tanish). You don't need to know the code. Work top to bottom, fill in **Result** (Pass / Fail) and **Notes**, and send this file back with the items in section 8. None of this has run on the glasses yet: your results are the first.
+For: whoever has the glasses (Tanish). You don't need to know the code. Work top to bottom, fill in **Result** (Pass / Fail) and **Notes**, and send this file back with the items in section 8. In 0.8.0 the photos were mirrored, so redo every reading test with 0.8.1.
 
 **Two rules**
 - **Never write a number you didn't measure.** If you can't measure something, write "not measured".
@@ -18,13 +18,13 @@ What's new, in one minute:
 ## 1. Install
 
 **Flash the glasses:** follow `FLASH_README.txt` in the zip you were sent.
-**Install the app:** `adb install -r SmartGlasses-0.8.0.apk`, or copy the file to the phone and open it. If Android says "App not installed" or "conflicts with an existing package", uninstall the old app first (you'll have to import the AI model again).
+**Install the app:** `adb install -r SmartGlasses-0.8.1.apk`, or copy the file to the phone and open it. If Android says "App not installed" or "conflicts with an existing package", uninstall the old app first (you'll have to import the AI model again).
 
 **Check:**
-- Serial (115200 baud) after a reset: `[SYS] SmartGlasses firmware 0.8.0` and a line `[CAM] sensor PID 0x…`
-- App: Home → **Glasses** chip says **Firmware 0.8.0**
+- Serial (115200 baud) after a reset: `[SYS] SmartGlasses firmware 0.8.1` and a line `[CAM] sensor OV… (PID 0x…)`
+- App: Home → **Glasses** chip says **Firmware 0.8.1**
 
-You need both. The 0.8.0 app with older firmware still reads, but only from the normal photo, and can't ask for the language on the glasses.
+You need both. The app with firmware older than 0.8.0 still reads, but only from the normal photo, and can't ask for the language on the glasses.
 
 ## 2. What to collect before you start
 
@@ -40,7 +40,7 @@ Fill in:
 | Commit tested (from the .bin name) | |
 | Date / tester | |
 | Phone and Android version | |
-| `[CAM] sensor PID` line (copy it) | |
+| `[CAM] sensor` line (copy it) | |
 | App → Diagnostics → **Voices and recognition languages** (screenshot, or copy) | |
 
 Keep the serial monitor open the whole time and save the log. Speak on: **Glasses**.
@@ -59,7 +59,7 @@ To be asked again as if it were the first time: phone Settings → Apps → Glas
 | 3.6 | **Change in the app** | Settings → Language. Repeat with TalkBack on | TalkBack reads each choice and whether it is selected; the confirmation is spoken | | |
 | 3.7 | **Everything else follows** | In Hindi and in Marathi: one tap, one question, triple tap on and off | Fixed sentences are in that language. Triple tap still works normally | | HI __ MR __ |
 | 3.8 | **English commands still work** | Language Hindi: hold and say "read this" in English | It reads | | |
-| 3.9 | **Phone without a Marathi voice** | If Diagnostics says "Voice mr-IN: none offline", choose Marathi. (If it is installed, remove it in the phone's Text-to-speech settings, or write "not tested") | One spoken note in English that the voice is missing, only the first time. Then English speech. Settings shows how to add it | | |
+| 3.9 | **Phone without a Marathi voice** | If Diagnostics says "offline voice: missing" for Marathi, choose Marathi. (If it is installed, remove it in the phone's Text-to-speech settings, or write "not tested") | One spoken note in English that the voice is missing, only the first time. Then English speech. Settings shows how to add it | | |
 
 Marathi or Hindi wording that sounds wrong: write it in `PHRASES_REVIEW.md` (last column).
 

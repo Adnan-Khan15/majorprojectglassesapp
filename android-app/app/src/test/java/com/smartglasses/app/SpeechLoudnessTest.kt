@@ -1,11 +1,14 @@
 package com.smartglasses.app
 
 import com.smartglasses.app.audio.SpeechLoudness
+import com.smartglasses.app.settings.AppSettings
+import com.smartglasses.app.settings.SpeechLevel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.pow
 import kotlin.math.sin
 
 class SpeechLoudnessTest {
@@ -62,9 +65,43 @@ class SpeechLoudnessTest {
         assertTrue("80 Hz should drop by > 12 dB relative to 2 kHz", ratioOut > ratioIn * 4)
     }
 
+    private val sentences = listOf(
+        "Glasses connected. There is a chair in front of you, about one metre away.",
+        "Paracetamol tablets, 500 milligrams. Keep out of reach of children.",
+        "चश्मा जुड़ गया। आपके सामने एक कुर्सी है, लगभग एक मीटर दूर।",
+        "चष्मा जोडला गेला. तुमच्या समोर एक खुर्ची आहे, साधारण एक मीटरवर.",
+    )
+
+    /** Estimated average power into 8 ohm: a full-scale sine is 1.615 W at the amp's 9 dB gain (datasheet, see MAX_CEILING), and is at -3.01 dBFS RMS. */
+    private fun watts(rmsDbfs: Double) = 1.615 * (AppSettings.MAX_CEILING / 100.0).pow(2) * 10.0.pow((rmsDbfs + 3.01) / 10)
+
+    @Test
+    fun eachLevelIsLouderOnAverageButNeverAtThePeaksAndStaysWithinTheSpeakersOneWatt() {
+        val gains = SpeechLevel.entries.associateWith { mutableListOf<Double>() }
+        for ((n, s) in sentences.withIndex()) {
+            val input = FakeVoice.say(s, pitch = if (n % 2 == 0) 120.0 else 200.0)
+            val normal = SpeechLoudness.rmsDbfs(SpeechLoudness.process(input, SpeechLevel.NORMAL))
+            for (level in SpeechLevel.entries) {
+                val out = SpeechLoudness.process(input, level)
+                val rms = SpeechLoudness.rmsDbfs(out)
+                val loudest = (0..(out.size - rate / 2) step rate / 20).maxOf { bandRms(out, it, it + rate / 2) }
+                gains.getValue(level) += rms - normal
+                println("LOUDNESS %-10s sentence %d: input %.1f dBFS, output %.1f dBFS, %+.1f dB over normal, %.2f W average, %.2f W in the loudest half second".format(
+                    level, n + 1, SpeechLoudness.rmsDbfs(input), rms, rms - normal, watts(rms), watts(loudest)))
+                assertTrue("peaks stay within full scale", out.all { abs(it.toInt()) <= 32767 })
+                assertTrue("$level: ${watts(loudest)} W", watts(loudest) < 1.0)
+            }
+        }
+        val loud = gains.getValue(SpeechLevel.LOUD).average()
+        val extra = gains.getValue(SpeechLevel.EXTRA_LOUD).average()
+        println("LOUDNESS mean gain over normal: loud %+.1f dB, extra loud %+.1f dB".format(loud, extra))
+        assertTrue("loud $loud dB", loud in 3.5..5.5)
+        assertTrue("extra loud $extra dB", extra in 5.0..7.0)
+    }
+
     @Test
     fun silenceStaysSilentAndLimiterIsBounded() {
-        assertTrue(SpeechLoudness.process(ShortArray(1600)).all { it.toInt() == 0 })
+        for (l in SpeechLevel.entries) assertTrue(SpeechLoudness.process(ShortArray(1600), l).all { it.toInt() == 0 })
         assertTrue(SpeechLoudness.softLimit(5.0) <= 1.0)
         assertTrue(SpeechLoudness.softLimit(0.9) in 0.8..1.0)
         assertEquals(0.5, SpeechLoudness.softLimit(0.5), 1e-9)

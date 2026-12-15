@@ -2,7 +2,7 @@
 
 **Read this first if you are continuing the project.** It records what has been built, why it was built that way, what is verified and what isn't, and exactly what comes next. Keep it updated at the end of every milestone.
 
-*Last updated: 2026-12-15, Phase 5 on branch `kshant` (app 0.8.0, firmware 0.8.0): text reading and English / Hindi / Marathi, **implemented, awaiting hardware verification** (§11). Before that, the same day: v0.7.2, hold-to-talk no longer ends at once, and ceiling + mic gain are sent on every connection (end of §10), the same status; Phase 4b on branch `kshant` (app 0.7.1, firmware 0.7.1): a critical prompt is now answered by voice, **implemented, awaiting hardware verification**. Phase 4 proximity mode (0.7.0, 2026-12-14): the same status. Before that: 2026-11-19, the first v0.6.0-test results (v0.6.1); all Phase 3 milestones (M0–M8, plus M3.1) are on branch `phase3`.*
+*Last updated: 2026-12-15, v0.8.1 on branch `kshant`: mirrored photos, louder speech, offline Marathi voice, Hindi / Marathi with proximity on, **implemented, awaiting hardware verification** (end of §11). Before that, the same day: Phase 5 (0.8.0), text reading and English / Hindi / Marathi, first tester findings in §11; v0.7.2, hold-to-talk no longer ends at once (**verified on hardware by Tanish**), and ceiling + mic gain are sent on every connection (not confirmed yet, end of §10); Phase 4b on branch `kshant` (app 0.7.1, firmware 0.7.1): a critical prompt is now answered by voice, **implemented, awaiting hardware verification**. Phase 4 proximity mode (0.7.0, 2026-12-14): the same status. Before that: 2026-11-19, the first v0.6.0-test results (v0.6.1); all Phase 3 milestones (M0–M8, plus M3.1) are on branch `phase3`.*
 
 ---
 
@@ -16,9 +16,11 @@
 | Tester | The user's friend (another city) has the glasses, a **Samsung Galaxy S24 (Android 17)** and a PC. Amp: VIN 5V, GAIN and SD unconnected. He installs from the release page; results come back as screenshots |
 | Verified on hardware | **v0.4.0-test only (M0–M3), 2026-11-18.** Protocol v2 handshake; tap → photo + ToF → spoken sentence with distance; ToF overlap; live ToF; throughput 66.8 KB/s up / 48.5 KB/s down, 0 loss. Test tone audible but very quiet |
 | v0.6.0-test results (2026-11-19) | Tester: mic, tones, distance, throughput, tap and hold-to-talk all **work**. Problems: **speech on the glasses is too quiet** (tones are fine) and answers take **~8 s**. v0.6.1 adds speech loudness processing; latency CSV requested to find where the 8 s goes |
-| Not yet verified | **Phase 5 text reading and languages (all of it, see §11)**, **Phase 4 proximity mode (all of it, see §10)**, speech loudness fix (v0.6.1), ToF calibration, STT spike, TalkBack pass, R8 release build |
+| v0.7.2 (Tanish, 2026-12-15) | **Hold-to-talk with the real button: verified on hardware by Tanish** |
+| v0.8.0 (Tanish, 2026-12-15) | Photos are **mirrored left-right**, so reading returns garbage. Speech should be about 6 dB louder. Hindi works (speech and answers); **Marathi doesn't speak**, Samsung's engine has no Marathi voice. **With proximity on, Hindi and Marathi answers are ignored or in the wrong language.** v0.8.1 addresses all four |
+| Not yet verified | **v0.8.1 (all of it) and the rest of Phase 5 (see §11)**, **Phase 4 proximity mode (all of it, see §10)**, speech loudness fix (v0.6.1), ToF calibration, STT spike, TalkBack pass, R8 release build |
 | Phase 4 branch | `kshant` (work for Phase 4 happens here; never pushed to `main`). Hardware tests by Tanish: [`PROXIMITY_TEST_TANISH.md`](PROXIMITY_TEST_TANISH.md) |
-| Automated tests | 195 Android unit tests, 38 firmware native tests, 5 Python tests, all passing (2026-12-15, Windows 11, JDK 17). The offline APKs are checked for network permissions by `scripts/check-apk-permissions.sh` (pass) |
+| Automated tests | 212 Android unit tests, 39 firmware native tests, 5 Python tests, all passing (2026-12-15, Windows 11, JDK 17). The offline APKs are checked for network permissions by `scripts/check-apk-permissions.sh` (pass) |
 
 **Status words:**
 - *Done (host-tested)*: built and covered by tests that run on a computer.
@@ -400,7 +402,8 @@ The full list is in [`TOF_TEST_PROTOCOL.md`](TOF_TEST_PROTOCOL.md), "Proximity m
 - 15 min soak.
 - Current draw with the mode on vs off: not measured, and no number is claimed.
 
-### v0.7.2 fixes (implemented, awaiting hardware verification)
+### v0.7.2 fixes
+**Status:** hold-to-talk is **verified on hardware by Tanish** (2026-12-15). The other fixes below are implemented, awaiting hardware verification.
 - **Hold-to-talk ended at once (tester's serial log, 0.7.1).** `pollButton()` read `now`, the hold handler then set `recordStartMs` to a later `millis()`, and `now - recordStartMs` underflowed, so the 10 s cap fired in the same loop. The simulated hold (`h`) skips that code. Fixed with a fresh `millis()` and `elapsed_ms()`, which is 0 when the start is later than `now`.
 - **Same pattern elsewhere:** the beeper's re-prompt cooldown (a reading queued before a prompt ended could skip the 10 s) and the downlink throughput test's idle check (the last frame's time is set by the Bluetooth task). Both fixed. The mic, speaker, ToF and prompt-phase timers were checked and can't hit it.
 - **Ceiling and mic gain:** both are saved in the app and sent on every connection, so flashing the merged .bin no longer loses them. Mic gain is new in Settings (default 1.0x). The ceiling is now a slider with a maximum of 70 % (default still 50 %): calculated as about 0.8 W into 8 Ω at the amp's 9 dB gain, not measured. A saved 100 % from an older app becomes 70 %.
@@ -409,7 +412,7 @@ The full list is in [`TOF_TEST_PROTOCOL.md`](TOF_TEST_PROTOCOL.md), "Proximity m
 
 ## 11. Phase 5: text reading + preferred language (branch `kshant`, app 0.8.0, firmware 0.8.0)
 
-**Status: implemented, awaiting hardware verification.** Nothing below has run on the glasses or been tried on a real label. Plan, the owner's decisions and the original request: [`PHASE5_PLAN.md`](PHASE5_PLAN.md). Tests for Tanish: [`READING_TEST_TANISH.md`](READING_TEST_TANISH.md) (`HARDWARE_TESTS.md` R.1-R.12).
+**Status: implemented, awaiting hardware verification.** Tanish's first 0.8.0 test (2026-12-15) found Hindi working (speech and answers) and three problems, see v0.8.1 at the end of this section. No reading result counts yet, because the photos were mirrored. Plan, the owner's decisions and the original request: [`PHASE5_PLAN.md`](PHASE5_PLAN.md). Tests for Tanish: [`READING_TEST_TANISH.md`](READING_TEST_TANISH.md) (`HARDWARE_TESTS.md` R.1-R.12).
 
 ### What it does
 - **Tap:** OCR runs first. Medicine label -> package, name, strength, form, expiry. Prescription -> doctor, date, medicines with schedules. Letter, bill, page -> what it is and the first lines. Otherwise the normal description. No new gestures.
@@ -452,3 +455,39 @@ The full list is in [`TOF_TEST_PROTOCOL.md`](TOF_TEST_PROTOCOL.md), "Proximity m
 - A button press during a photo transfer may be missed; a high-res transfer is longer than a VGA one.
 - Offline Hindi / Marathi recognition and voices depend on the phone; the app checks at run time.
 - The Hindi and Marathi wording has not been checked by a native speaker.
+
+### v0.8.1 fixes (implemented, awaiting hardware verification)
+**Mirrored photos**
+- The firmware set vflip 1 and hmirror 1 on every sensor since v0.3. In the camera driver the OV3660's native image is flipped vertically compared with the OV2640's, so on an OV3660 that setting gives a mirrored image (the phone's 90° turn makes it left-right). An OV2640 only gets turned.
+- **The tester's sensor model isn't confirmed.** That it is an OV3660 is an inference from the symptom and the driver source. The `[CAM] sensor …` boot line settles it.
+- The driver source shows that neither sensor loses the flips when the size changes, and nothing re-initialises it, so the high-res code is not the cause. If the inference is right, photos were mirrored in older versions too, and left / right in earlier answers was swapped.
+- Now `camera_flip.h` has one setting per model (OV3660: 0, 1; OV2640: 1, 1), and `setSize()` sets it again after every size change. The phone only turns the photo. An OV5640 is untested.
+- Serial `cam` prints model, size and the flips read back from the sensor; `cam <vflip> <hmirror>` tries another setting until the next restart.
+
+**Louder speech** (Settings → Speech loudness: normal / loud / extra loud, default loud; replaces the "Boost" switch; the firmware gain is unchanged)
+- Ceiling 50 % → 70 % is +2.9 dB (20·log10(70/50)).
+- "Normal" is the processing used until 0.8.0. Loud and extra loud compress more and add a look-ahead limiter. The peaks stay within full scale, so the ceiling still applies.
+
+| Level | Average gain over normal | Average power at 70 % ceiling | Loudest half second |
+|---|---|---|---|
+| Normal | 0 dB | 0.08-0.10 W | 0.19 W |
+| Loud | +4.5 dB | 0.21-0.30 W | 0.52 W |
+| Extra loud | +5.8 dB | 0.28-0.41 W | 0.65 W |
+
+- Measured by `SpeechLoudnessTest` on synthetic speech-like audio made from four sentences in three languages, not on the phone's voices. Power is calculated for 8 Ω and 9 dB amp gain from the datasheet, not measured.
+
+**Offline Marathi voice**
+- `speech/VoiceChooser` picks an offline voice per language: from the default engine if it has one, else from Google's engine if that is installed. Network voices and voices that aren't downloaded count as missing, also when the phone is online.
+- `TtsEngine` runs Google's engine next to the default one only when a language needs it. A sentence whose parts need both is spoken part after part.
+- No voice: steps and a button to the Text-to-speech settings in the app, English speech as before. The steps also say that commands work in English if the phone can't recognise the language offline.
+- Diagnostics shows engine, offline voice and on-device recognition for each language.
+
+**Hindi and Marathi with proximity on**
+- **Yes / no was always taken down in English.** With the default recogniser (Gemma) the answer to a critical prompt was transcribed with the instruction "in English", whatever the language, so "हाँ" or "हो" could come back as something that isn't a yes: "ignored, no answer". Now the phone's own recogniser goes first, in the chosen language and then in English; Gemma is the backup and is told the language (`YesNoRecogniser`).
+- **An answer cut off by a spoken "yes" blocked the glasses' speaker.** The new photo cancels the answer that is playing, but the glasses were never told the stream had ended. They waited for the rest (no beeps, no alerts), and when the next answer started, the old stream's "stopped" message was taken for the new one's, which moved that answer to the phone. A cancelled stream is now closed, messages from an older stream are ignored, and streams go out one at a time.
+- **Two sentences waiting for a prompt** started together when it ended and broke each other. Fixed by the same change.
+- Other speech is now held until the prompt is settled, not only until the mic closes: before, an answer could start and be cut off by the "yes" a moment later.
+- "Change language" that was cut short by an alert kept the old language without a word. It now says which language stays.
+- Checked and not the cause: `hold()` does get released; no code forces English or en-IN on normal questions; the check that falls back to English doesn't depend on proximity; the prompt's question was already in the chosen language. In 0.8.0 there was only one voice engine, so engines couldn't stop each other. Speaking on the phone could throw out a sentence still being rendered, so it is now rendered again.
+- **What isn't proven:** the first two were reproduced in tests or read from the code, not seen in a log from the tester's phone. An answer in the wrong *language* on a normal tap or question could not be reproduced. If it happens again, History and the latency log show whether the AI's Hindi was rejected (`lang_fallback`).
+- Tests: `ProximityLanguageTest` (a board that behaves like `speaker.cpp`), `ProximityTest`.

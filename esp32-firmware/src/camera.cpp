@@ -1,5 +1,6 @@
 #include "camera.h"
 #include <Arduino.h>
+#include "camera_flip.h"
 #include "esp_camera.h"
 #include "jpeg_size.h"
 
@@ -51,6 +52,49 @@ static size_t bufCap = 0;
 static Shot lastShot;
 static uint32_t count = 0;
 static uint16_t nextId = 1;
+static cam_flip_t flip = {1, 1};
+
+/** The orientation the sensor really has, from its registers (not what was asked for). */
+static bool readFlip(sensor_t* s, cam_flip_t& out) {
+    bool ov2640 = pid == CAM_PID_OV2640;
+    int v = s->get_reg(s, ov2640 ? 0x104 : 0x3820, 0xFF);  // OV2640: sensor bank REG04
+    int h = ov2640 ? v : s->get_reg(s, 0x3821, 0xFF);
+    if (v < 0 || h < 0) return false;
+    out.vflip = (v & (ov2640 ? 0x40 : 0x06)) != 0;
+    out.hmirror = (h & (ov2640 ? 0x80 : 0x06)) != 0;
+    return true;
+}
+
+static void applyFlip(sensor_t* s) {
+    s->set_vflip(s, flip.vflip);
+    s->set_hmirror(s, flip.hmirror);
+}
+
+/** The only way to change the size: the orientation is set again every time. */
+static void setSize(sensor_t* s, framesize_t size) {
+    if (s->set_framesize(s, size) != 0) Serial.println("[CAM] !! changing the photo size failed");
+    applyFlip(s);
+}
+
+void setFlip(bool vflip, bool hmirror) {
+    if (!isOk) return;
+    flip = {(uint8_t)vflip, (uint8_t)hmirror};
+    applyFlip(esp_camera_sensor_get());
+    delay(500);  // let the frames already under way go by
+}
+
+void printStatus() {
+    if (!isOk) { Serial.println("[CAM] camera not working"); return; }
+    sensor_t* s = esp_camera_sensor_get();
+    framesize_t size = s->status.framesize;
+    cam_flip_t now = {}, want = cam_flip_for(pid);
+    bool read = readFlip(s, now);
+    Serial.printf("[CAM] sensor %s (PID 0x%04x), size %ux%u (framesize %d), quality %d\n", cam_sensor_name(pid), pid,
+                  resolution[size].width, resolution[size].height, (int)size, s->status.quality);
+    if (read) Serial.printf("[CAM] vflip %d, hmirror %d (read from the sensor); set to %d, %d; default for this sensor %d, %d\n",
+                            now.vflip, now.hmirror, flip.vflip, flip.hmirror, want.vflip, want.hmirror);
+    else Serial.println("[CAM] couldn't read the orientation from the sensor");
+}
 
 bool begin() {
     camera_config_t c = {};
@@ -84,16 +128,16 @@ bool begin() {
     }
     if (err != ESP_OK) return isOk = false;
     sensor_t* s = esp_camera_sensor_get();
-    if (bufferSize != CAPTURE_SIZE) s->set_framesize(s, CAPTURE_SIZE);
-    if (bufferSize == FRAMESIZE_SXGA) hiresFrom = 2;
-    s->set_vflip(s, 1);    // mounted upside down
-    s->set_hmirror(s, 1);
     pid = s->id.PID;
-    Serial.printf("[CAM] sensor PID 0x%04x (0x0026 = OV2640, 0x3660 = OV3660), buffers for %s, running at VGA, PSRAM %u free\n",
-                  pid, bufferSize == FRAMESIZE_UXGA ? "UXGA" : (bufferSize == FRAMESIZE_SXGA ? "SXGA" : "VGA only"),
+    flip = cam_flip_for(pid);
+    setSize(s, CAPTURE_SIZE);
+    if (bufferSize == FRAMESIZE_SXGA) hiresFrom = 2;
+    Serial.printf("[CAM] buffers for %s, running at VGA, PSRAM %u free\n", bufferSize == FRAMESIZE_UXGA ? "UXGA" : (bufferSize == FRAMESIZE_SXGA ? "SXGA" : "VGA only"),
                   (unsigned)ESP.getFreePsram());
     readyMs = millis();
-    return isOk = true;
+    isOk = true;
+    printStatus();
+    return true;
 }
 
 bool ok() { return isOk; }
@@ -155,7 +199,7 @@ bool captureHires(Shot& out) {
     bool got = false;
     for (int i = hiresFrom; i < HIRES_STEP_COUNT && !got; i++) {
         const HiresStep& step = HIRES_STEPS[i];
-        s->set_framesize(s, step.size);
+        setSize(s, step.size);
         s->set_quality(s, step.quality);
         camera_fb_t* fb = grab(step.w, step.h, HIRES_SETTLE_FRAMES);
         if (fb) {
@@ -168,7 +212,7 @@ bool captureHires(Shot& out) {
         }
     }
     s->set_quality(s, JPEG_QUALITY);
-    s->set_framesize(s, CAPTURE_SIZE);  // capture() skips what is left of the large frames
+    setSize(s, CAPTURE_SIZE);  // capture() skips what is left of the large frames
     return got;
 }
 

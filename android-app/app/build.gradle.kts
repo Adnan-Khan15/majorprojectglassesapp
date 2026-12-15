@@ -13,8 +13,8 @@ android {
         // Android 12+: runtime BLUETOOTH_SCAN/CONNECT, no location permission needed.
         minSdk = 31
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.8.0"
+        versionCode = 13
+        versionName = "0.8.1"
         // LiteRT-LM ships arm64 native code; every phone this targets is arm64.
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -50,6 +50,9 @@ android {
     kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
     buildFeatures { compose = true }
 }
+
+// android.util.Log and SystemClock do nothing in unit tests instead of throwing.
+android.testOptions.unitTests.isReturnDefaultValues = true
 
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")

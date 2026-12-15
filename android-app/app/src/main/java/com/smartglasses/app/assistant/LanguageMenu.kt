@@ -13,7 +13,6 @@ import com.smartglasses.app.lang.SpeechPart
 import com.smartglasses.app.lang.Utterance
 import com.smartglasses.app.reading.LanguageMatcher
 import com.smartglasses.app.settings.AppSettings
-import com.smartglasses.app.settings.SttEngine
 import com.smartglasses.app.speech.SpeechOutput
 import com.smartglasses.app.voice.AndroidOnDeviceStt
 import com.smartglasses.app.voice.AudioCheck
@@ -141,6 +140,8 @@ class LanguageMenu(
                     } ?: dialog.silence()
                     if (step == LanguageStep.WaitForTaps) step = dialog.silence()
                 }
+                // "Change language" cut short by a critical alert: say which language it stays, once the alert is over.
+                if (step == LanguageStep.Ended && !firstTime && link.caps.value != null && settings.language.value == before.second) step = LanguageStep.KeepCurrent
                 when (step) {
                     LanguageStep.Ended -> return@coroutineScope if (settings.languageChosen.value) Outcome.DONE else Outcome.INTERRUPTED
                     is LanguageStep.Chosen -> { chosen = step.lang; break }
@@ -180,7 +181,7 @@ class LanguageMenu(
                 if (LanguageMatcher.match(last) != null) break
             }
         } else if (describer.gemmaHearsAudio) {
-            last = attempt { describer.transcribe(pcm, SttEngine.GEMMA_AUDIO, androidStt, Lang.EN) } ?: ""
+            last = attempt { describer.transcribeWithGemma(pcm) } ?: ""
         }
         link.log("Language: heard \"$last\"")
         return last

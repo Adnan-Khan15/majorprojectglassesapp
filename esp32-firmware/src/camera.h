@@ -1,4 +1,5 @@
-// Onboard camera: VGA JPEG (one UXGA / SXGA photo on request, for reading), mounted upside down. Each capture is copied into a
+// Onboard camera: VGA JPEG (one UXGA / SXGA photo on request, for reading), turned by the sensor
+// for how it is mounted (camera_flip.h). Each capture is copied into a
 // PSRAM buffer so the frame buffer goes straight back to the driver and the last
 // photo can be resent if the phone reports a bad transfer.
 #pragma once
@@ -30,6 +31,10 @@ bool hiresAvailable();
  * sensor goes back to VGA whatever happened. False if no large photo could be taken.
  */
 bool captureHires(Shot& out);
+/** Serial `cam`: sensor model, size and the orientation read back from the sensor. */
+void printStatus();
+/** Serial `cam <vflip> <hmirror>`: tries another orientation until the next restart. */
+void setFlip(bool vflip, bool hmirror);
 /** The last successful capture (valid until the next capture). */
 const Shot& last();
 
