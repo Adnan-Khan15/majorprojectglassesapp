@@ -95,7 +95,7 @@ The firmware and the app go together: install both from the same release.
 | Camera | onboard OV2640/OV3660 | mounted upside down; the firmware flips the image |
 
 - **No microSD card.** GPIO7/8/9 and GPIO21 are also the Sense board's SD-card lines.
-- **Loudness** is capped in software at **50 % of full scale** (volume is a % of that ceiling) to protect the speaker. The amp's **VIN must be on 5V**: on 3V3 it's much quieter. The amp's **GAIN** pin sets the boost (floating 9 dB; to GND 12 dB; via 100 kΩ to GND 15 dB).
+- **Loudness** is capped in software at **50 % of full scale** (volume is a % of that ceiling) to protect the speaker. The app's slider stops at **70 %**, calculated as about 0.8 W into 8 Ω with the amp's default 9 dB gain (not measured); with GAIN tied to GND keep it at 50 %. The amp's **VIN must be on 5V**: on 3V3 it's much quieter. The amp's **GAIN** pin sets the boost (floating 9 dB; to GND 12 dB; via 100 kΩ to GND 15 dB).
 - **Recommended:** 100 µF across the amp's VIN–GND. Speaker current peaks can dip the supply; the app shows a warning if the glasses last restarted from a brownout.
 - Pins are defined in [`include/pins.h`](esp32-firmware/include/pins.h).
 
@@ -107,7 +107,7 @@ The firmware and the app go together: install both from the same release.
 |---|---|
 | **Home** | Status chips: Glasses, AI model, Speech (tap one for details). **Describe what's ahead**, **Hold to ask with phone mic**, **Try with a photo**. The latest result: photo, question, answer, distance quality, **Replay / Stop** |
 | **History** | Every interaction with thumbnail, question and answer. The detail view shows the photo, transcript, distance reading (median, valid samples, spread, flags), latency per stage and the raw model reply. **Export JSON / CSV**, delete |
-| **Settings** | Speak on (glasses / phone / both), volume, loudness ceiling, speech rate, announce status, answer length, units, speech recogniser, hold time, distance region, fast photo transfer, AI model |
+| **Settings** | Speak on (glasses / phone / both), volume, loudness ceiling, microphone gain, speech rate, announce status, answer length, units, speech recogniser, hold time, distance region, fast photo transfer, AI model |
 | **Diagnostics** | Test tones, test sentence, ping; live distance and the **calibration walk-through**; mic level meter and mic test with playback; Bluetooth throughput; latency log export; speech-recognition spike; Bluetooth log |
 
 Built for TalkBack: labelled controls, polite live regions for status and results, targets ≥ 48 dp, status never shown by colour alone, larger type, haptics on connection changes, and (optional) spoken status ("Glasses connected", "AI ready").
@@ -200,7 +200,7 @@ esp32-firmware/
 | Speaker very quiet | Settings → volume 100 %. Check the amp's VIN is on **5V** and how GAIN is wired. Try the ceiling at 70 % (Diagnostics tones) and listen for distortion |
 | Glasses restart while speaking | Brownout: lower the ceiling, add 100 µF at the amp, use a stronger supply |
 | "I couldn't get a reliable distance" | The VL53L0X reads about 5 cm – 1.2 m, straight ahead, and struggles with dark or shiny surfaces. Diagnostics → live reading |
-| "I didn't catch that" | Speak after the rising beep; check Diagnostics → mic level; raise `set micgain` on the serial console |
+| "I didn't catch that" | Speak after the rising beep; check Diagnostics → mic level; raise Settings → Glasses microphone gain |
 | Questions don't work | They need Gemma: AI model chip must say Ready. If logcat says `audio input NOT available`, set Settings → Speech recogniser → Android on-device |
 | "Not enough free storage" on import | Free about 3 GB (plus the download itself) |
 | Import says the file is wrong | Re-download; the size must be exactly 2,588,147,712 bytes |

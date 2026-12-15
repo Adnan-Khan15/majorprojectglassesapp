@@ -8,6 +8,7 @@
 #include "glasses_frames.h"
 #include "proximity.h"
 #include "button_seq.h"
+#include "elapsed.h"
 
 void setUp() {}
 void tearDown() {}
@@ -582,6 +583,43 @@ static void test_double_tap_means_nothing_to_the_prompt() {
     TEST_ASSERT_EQUAL(0, prox_choice_for((prox_btn_t)a));  // ...but it is no choice
 }
 
+/** 0.7.1 bug: the loop read `now`, the hold then started the recording (later), and the 10 s cap fired at once. */
+static void test_hold_does_not_hit_the_question_cap_at_once() {
+    const uint32_t CAP = 10000;
+    const uint32_t starts[] = {5000, 0xFFFFFF00u};  // the second one wraps millis() during the question
+    for (uint32_t t : starts) {
+        btn_seq_init(&bs);
+        uint32_t recordStart = 0;
+        bool recording = false;
+        uint32_t endedAfter = 0;
+        for (int i = 0; i < 6000 && !endedAfter; i++, t += 2) {
+            uint32_t now = t;  // read at the top of the loop, as pollButton() does
+            if (btn_seq_update(&bs, 1, now, 500, 400).action == BTN_HOLD) {
+                t += 163;      // the "listening" earcon plays and the mic starts
+                recordStart = t;
+                recording = true;
+                TEST_ASSERT_EQUAL_UINT32(0, elapsed_ms(now, recordStart));  // even with the stale `now`
+            }
+            if (recording && elapsed_ms(now, recordStart) >= CAP) endedAfter = now - recordStart;
+        }
+        TEST_ASSERT_TRUE(recording);
+        TEST_ASSERT_TRUE(endedAfter >= CAP && endedAfter < CAP + 10);  // the cap still works
+    }
+}
+
+/** Same pattern in the beeper: a reading queued before the prompt ended must not skip the 10 s cooldown. */
+static void test_prox_old_reading_does_not_skip_the_cooldown() {
+    prox_reset();
+    feed(200, 6);
+    TEST_ASSERT_EQUAL(PROX_LATCH_PENDING, ps.latch);
+    prox_resolve(&ps, PROX_CHOICE_CANCEL, clk + 500);  // 500 ms later, with older readings still queued
+    feed(600, 6);                                      // the object has gone; readings older than the cancel
+    TEST_ASSERT_EQUAL(PROX_LATCH_WAIT, ps.latch);
+    TEST_ASSERT_EQUAL(0, feed(200, 20));
+    feed(600, 300);                                    // over 10 s later
+    TEST_ASSERT_EQUAL(PROX_LATCH_ARMED, ps.latch);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_crc32_check_value);
@@ -615,5 +653,7 @@ int main(int, char**) {
     RUN_TEST(test_button_tap_double_triple_hold);
     RUN_TEST(test_triple_tap_and_hold_cancel_the_prompt);
     RUN_TEST(test_double_tap_means_nothing_to_the_prompt);
+    RUN_TEST(test_hold_does_not_hit_the_question_cap_at_once);
+    RUN_TEST(test_prox_old_reading_does_not_skip_the_cooldown);
     return UNITY_END();
 }

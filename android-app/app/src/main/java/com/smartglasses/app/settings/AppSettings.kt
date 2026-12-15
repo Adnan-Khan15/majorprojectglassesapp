@@ -44,8 +44,10 @@ class AppSettings(private val prefs: SharedPreferences) {
     val speakOn = enum("speak_on", SpeakOn.GLASSES)
     /** % of the glasses' loudness ceiling. */
     val glassesVolume = int("glasses_volume", 100)
-    /** % of full scale; above 50 the UI warns (1 W / 8 ohm speaker). */
+    /** Loudness ceiling, % of full scale, at most [MAX_CEILING]; above 50 the UI warns. */
     val glassesCeiling = int("glasses_ceiling", 50)
+    /** Glasses microphone gain x10 (10 = 1.0x). */
+    val micGainX10 = int("mic_gain_x10", 10)
     val speechRate = float("speech_rate", 1.0f)
     /** Compress + normalise speech for the glasses' small speaker (much louder at the same ceiling). */
     val speechBoost = bool("speech_boost", true)
@@ -81,6 +83,40 @@ class AppSettings(private val prefs: SharedPreferences) {
     /** Critical prompt: how long the glasses listen for yes / no (2-8 s). */
     val proxListenS = int("prox_listen_s", 4)
     val proxBudgetMs = int("prox_budget_ms", 33)
+
+    init {
+        // 0.7.1 and older offered 100 %.
+        if (glassesCeiling.value > MAX_CEILING) glassesCeiling.set(MAX_CEILING)
+    }
+
+    /**
+     * Everything the app pushes once per connection. Volume, ceiling and mic gain go out every time, whatever
+     * the glasses report: flashing the merged .bin puts the board back to its factory defaults.
+     */
+    fun connectCommands(caps: Frames.Caps): List<ByteArray> = buildList {
+        if (caps.hasImageNotify) add(Frames.cmdSetParam(Frames.PARAM_IMAGE_MODE, if (fastPhotos.value) 1 else 0))
+        add(Frames.cmdSetParam(Frames.PARAM_CEILING, glassesCeiling.value))
+        add(Frames.cmdU8(Frames.CMD_SET_VOLUME, glassesVolume.value))
+        add(Frames.cmdSetParam(Frames.PARAM_MIC_GAIN_X10, micGainX10.value))
+        add(Frames.cmdSetParam(Frames.PARAM_HOLD_MS, holdMs.value))
+        if (caps.hasProximity) {
+            // Thresholds only. Never the on/off state: the glasses own it (off at boot), so a
+            // reconnect can't switch the beeper back on behind the wearer's back.
+            add(Frames.cmdSetParam(Frames.PARAM_TAP_GAP_MS, tapGapMs.value))
+            proxConfig().takeIf { it.problem() == null }?.let { add(Frames.cmdProxConfig(it)) }
+            add(Frames.cmdProximityQuery())
+        }
+    }
+
+    companion object {
+        /**
+         * Highest ceiling the app offers, for the 1 W / 8 ohm speaker. Calculated from the MAX98357A datasheet,
+         * not measured: output = dBFS + 2.1 dB + 9 dB gain (GAIN pin open), so a full-scale tone is ~1.6 W into
+         * 8 ohm and power goes with the square of the level: 50 % ~0.4 W, 70 % ~0.8 W, 79 % = 1 W.
+         * With GAIN tied to GND (12 dB) every figure doubles: stay at 50 % there.
+         */
+        const val MAX_CEILING = 70
+    }
 
     fun proxConfig() = Frames.ProxConfig(
         slowMm = proxSlowMm.value, mediumMm = proxMediumMm.value, fastMm = proxFastMm.value,

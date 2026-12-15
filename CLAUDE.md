@@ -42,7 +42,8 @@ cd esp32-firmware && pio test -e native # host tests of lib/glasses_core (ADPCM,
 - Spoken text is built ONLY in `ai/AnswerComposer` (distance + safety rules; unit-tested). Never let model output reach speech unfiltered.
 - One pipeline: `assistant/AssistantSession` (tap, glasses question, phone-mic question). Speech goes out through `speech/SpeechOutput`.
 - Audio on the link: 16 kHz IMA ADPCM, 400-sample frames, encoder state in each 8-byte header; downlink paced by EVT_CREDITS.
-- Settings: `settings/AppSettings` (phone) and `src/settings.cpp` (NVS on the board); the phone pushes its values once per connection (`GlassesApp` `onFirstCaps`).
+- Settings: `settings/AppSettings` (phone) and `src/settings.cpp` (NVS on the board); the phone pushes its values once per connection (`AppSettings.connectCommands`). The ceiling never goes above `AppSettings.MAX_CEILING` (1 W speaker).
+- Timeouts on the board: if the start time can be set after `now` was read (a handler, another task), compare with `elapsed_ms()` (`lib/glasses_core/src/elapsed.h`), never `now - start`.
 
 ## Proximity mode (Phase 4)
 - Board: `src/prox_mode.cpp` (ranging task, beeps, critical prompt, sensor-fault recovery); all decisions in pure C `lib/glasses_core/src/proximity.c` (zones, hysteresis, median filter, approach escalation up to FAST only, critical latch, faults), host-tested. `src/tof.cpp` shares one I2C lock between continuous ranging and a tap's accurate reading.

@@ -7,6 +7,7 @@
 #include "button_seq.h"
 #include "camera.h"
 #include "console.h"
+#include "elapsed.h"
 #include "glasses_frames.h"
 #include "glasses_protocol.h"
 #include "ima_adpcm.h"
@@ -309,7 +310,8 @@ static void pollButton() {
     if (e.pressed) onPress();
     if (e.released && e.action != BTN_HOLD_RELEASE) sendButtonUp(e.held_ms);
     if (e.action != BTN_NONE) onGesture(e.action, e.wait_ms);
-    if (btnState == BtnState::Recording && now - recordStartMs >= MAX_QUESTION_MS) {
+    // A fresh millis(): onGesture() may just have started the recording, so recordStartMs can be later than `now`.
+    if (btnState == BtnState::Recording && elapsed_ms(millis(), recordStartMs) >= MAX_QUESTION_MS) {
         Serial.println("[BTN] question hit the 10 s cap");
         endQuestion(1);  // the later release is ignored (no longer recording)
     }

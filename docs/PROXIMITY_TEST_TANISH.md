@@ -1,6 +1,15 @@
-# Proximity mode: hardware test sheet (firmware 0.7.1 + app 0.7.1)
+# Proximity mode: hardware test sheet (firmware 0.7.2 + app 0.7.2)
 
-> ## What to retest for 0.7.1
+> ## New in 0.7.2: test this first
+> In 0.7.1 a real button hold stopped recording at once. Install **both** the new firmware and the new app, keep the serial log running, then:
+> - [ ] **H1. Hold the real button** (not the serial `h` command), wait for the rising tone, ask "What is in front of me?", release after about 3 seconds. Do it 5 times. Pass: the recording lasts as long as you hold, the question is answered, and the log does **not** say `question hit the 10 s cap`. Write down the `[MIC] stopped after … ms` values.
+> - [ ] **H2. Keep holding for more than 10 seconds.** Pass: this time the log does say `question hit the 10 s cap`, about 10 seconds in, and the question is still answered.
+> - [ ] **H3. Saved loudness and microphone gain.** In Settings set the loudness ceiling to 60 % and the glasses microphone gain to 1.5x. Restart the glasses and let the app reconnect, then type `caps` in the serial monitor. Pass: `ceiling 60%` and `mic gain 1.5x`.
+> - [ ] **H4. Loudness.** Raise the ceiling in steps up to 70 % (the most the app allows) and play the test sentence from Diagnostics. Write down the highest setting that sounds clean. If the sound rattles or the glasses restart, go back down.
+>
+> If you set a microphone gain over serial before, set it again in the app: the app's value (1.0x unless you change it) now replaces the one on the glasses at every connection.
+
+> ## What to retest for 0.7.1 (skip what you have already done)
 > Only the critical alert changed: the glasses now **ask, then listen for "yes" or "no"**. Install **both** the new firmware and the new app, then run only these:
 > - [ ] **Tests 7–12** (rewritten for the new flow)
 > - [ ] **Tests 18–23** (new: quiet "yes", "yes" in noise, "no", silence, tap while listening, mic must not hear the question)
@@ -44,7 +53,7 @@ git log --oneline -1      # note this commit id in the results below
 
 Work only on `kshant`. Don't push anything.
 
-**If you were sent `release_for_tanish_0.7.1.zip`:** you don't need the code. Follow its `FLASH_README.txt`, then skip to the **Check** at the end of section 2.
+**If you were sent `release_for_tanish_0.7.2.zip`:** you don't need the code. Follow its `FLASH_README.txt`, then skip to the **Check** at the end of section 2.
 
 ## 2. Flash the firmware
 
@@ -80,26 +89,26 @@ If there are several serial ports, add `--upload-port COM5` to the first command
 5. **Upload**, then Tools → Serial Monitor at **115200** baud, line ending **Newline**.
 
 **Check:** the first lines after a reset must include:
-- `[SYS] SmartGlasses firmware 0.7.1, protocol v2`
+- `[SYS] SmartGlasses firmware 0.7.2, protocol v2`
 - `[PROX] proximity mode OFF (always off at boot)`
 
-If it says 0.7.0 or 0.6.x, the old firmware is still on the board.
+If it says 0.7.1 or older, the old firmware is still on the board.
 
-## 3. Install the app (offline flavour, version 0.7.1)
+## 3. Install the app (offline flavour, version 0.7.2)
 
-**Use the APK you were sent** (`app-offline-debug.apk`), or build it yourself:
+**Use the APK you were sent** (`SmartGlasses-0.7.2.apk`), or build it yourself:
 ```bash
 cd android-app
 ./gradlew assembleOfflineDebug        # needs JDK 17 and the Android SDK (platform 35)
 # -> app/build/outputs/apk/offline/debug/app-offline-debug.apk
 ```
 **Install it:**
-- With a cable: `adb install -r app-offline-debug.apk`
+- With a cable: `adb install -r SmartGlasses-0.7.2.apk` (or `app-offline-debug.apk` if you built it)
 - Or copy the file to the phone, open it, and allow "Install unknown apps" for your file manager.
 
 **If Android says "App not installed" or "conflicts with an existing package":** the old app was signed on a different computer. Uninstall the old app first. This deletes its settings and the imported AI model (2.6 GB), so you'll have to import the model again from Settings → AI model. Then install the new one.
 
-**Check:** open the app, let it connect, and go to Home → tap the **Glasses** chip. It must say **Firmware 0.7.1**. A **Proximity beeper** switch must appear on Home, and it must be **off**.
+**Check:** open the app, let it connect, and go to Home → tap the **Glasses** chip. It must say **Firmware 0.7.2**. A **Proximity beeper** switch must appear on Home, and it must be **off**.
 
 ## 4. Before you start testing
 

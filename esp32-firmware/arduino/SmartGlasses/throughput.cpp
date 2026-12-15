@@ -2,6 +2,7 @@
 // Do not edit here: edit the original, then re-run the script.
 #include "throughput.h"
 #include <Arduino.h>
+#include "elapsed.h"
 #include "glasses_frames.h"
 #include "ble_link.h"
 
@@ -67,7 +68,7 @@ void onDownFrame(const uint8_t* d, size_t len) {
 
 void poll() {
     if (!armed) return;
-    bool idle = gotFrames > 0 && millis() - lastMs > 3000;
+    bool idle = gotFrames > 0 && elapsed_ms(millis(), lastMs) > 3000;
     if (!done && !idle) return;
     armed = false;
     uint32_t ms = lastMs - firstMs;

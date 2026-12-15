@@ -1,5 +1,6 @@
 #include "proximity.h"
 #include <string.h>
+#include "elapsed.h"
 
 void prox_default_config(prox_config_t* c) {
     c->slow_mm = 1200;
@@ -133,7 +134,8 @@ prox_out_t prox_update(prox_state_t* s, const prox_config_t* c, tof_sample_t sam
         }
         if (s->latch == PROX_LATCH_WAIT) {
             if (s->filtered_mm > (uint32_t)c->critical_mm + c->hyst_mm) s->left_zone = 1;
-            if (s->left_zone && now - s->prompt_at_ms >= c->cooldown_ms) {
+            // A queued reading can be older than prompt_at_ms: it must not count as "cooldown over".
+            if (s->left_zone && elapsed_ms(now, s->prompt_at_ms) >= c->cooldown_ms) {
                 s->latch = PROX_LATCH_ARMED;
                 s->left_zone = 0;
             }

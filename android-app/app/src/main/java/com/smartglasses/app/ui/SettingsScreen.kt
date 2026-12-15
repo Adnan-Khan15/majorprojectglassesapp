@@ -33,6 +33,7 @@ import com.smartglasses.app.ai.ModelDownloader
 import com.smartglasses.app.ble.Frames
 import com.smartglasses.app.glassesApp
 import com.smartglasses.app.settings.AnswerLength
+import com.smartglasses.app.settings.AppSettings
 import com.smartglasses.app.settings.CameraRotation
 import com.smartglasses.app.settings.DistanceRegion
 import com.smartglasses.app.settings.Pref
@@ -40,6 +41,7 @@ import com.smartglasses.app.settings.SpeakOn
 import com.smartglasses.app.settings.SttEngine
 import com.smartglasses.app.settings.Units
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -69,16 +71,20 @@ private fun Toggle(title: String, explain: String, pref: Pref<Boolean>, onChange
 }
 
 @Composable
-private fun IntSlider(title: String, pref: Pref<Int>, range: IntRange, step: Int, unit: String, onDone: (Int) -> Unit = {}) {
+private fun IntSlider(title: String, pref: Pref<Int>, range: IntRange, step: Int, unit: String, onDone: (Int) -> Unit = {}) =
+    IntSlider(title, pref, range, step, { "$it$unit" }, onDone)
+
+@Composable
+private fun IntSlider(title: String, pref: Pref<Int>, range: IntRange, step: Int, label: (Int) -> String, onDone: (Int) -> Unit = {}) {
     val v by pref.state.collectAsStateWithLifecycle()
     Column {
-        Text("$title: $v$unit", style = MaterialTheme.typography.bodyLarge)
+        Text("$title: ${label(v)}", style = MaterialTheme.typography.bodyLarge)
         Slider(
             value = v.toFloat(), valueRange = range.first.toFloat()..range.last.toFloat(),
             steps = (range.last - range.first) / step - 1,
-            onValueChange = { pref.set((it / step).toInt() * step) },
+            onValueChange = { pref.set((it / step).roundToInt() * step) },
             onValueChangeFinished = { onDone(pref.value) },
-            modifier = Modifier.semantics { contentDescription = "$title $v$unit" },
+            modifier = Modifier.semantics { contentDescription = "$title ${label(v)}" },
         )
     }
 }
@@ -99,8 +105,9 @@ fun SettingsScreen() {
         Section("Speech") {
             Choice("Speak on", s.speakOn, listOf(SpeakOn.GLASSES to "Glasses", SpeakOn.PHONE to "Phone", SpeakOn.BOTH to "Both"))
             IntSlider("Glasses volume", s.glassesVolume, 0..100, 10, " %") { send(Frames.cmdU8(Frames.CMD_SET_VOLUME, it)) }
-            Text("Loudness ceiling (protects the 1 W speaker)", style = MaterialTheme.typography.bodyLarge)
-            FlowRowCeiling(ceiling) { c -> s.glassesCeiling.set(c); send(Frames.cmdSetParam(Frames.PARAM_CEILING, c)) }
+            IntSlider("Loudness ceiling (protects the 1 W speaker)", s.glassesCeiling, 10..AppSettings.MAX_CEILING, 5, " %") {
+                send(Frames.cmdSetParam(Frames.PARAM_CEILING, it))
+            }
             if (ceiling > 50) Text("Above 50 %: listen for distortion, and check the glasses don't restart (brownout).", color = StatusColors.bad,
                 style = MaterialTheme.typography.bodySmall)
             Column {
@@ -109,6 +116,9 @@ fun SettingsScreen() {
                     modifier = Modifier.semantics { contentDescription = "Speech rate %.1f".format(rate) })
             }
             Toggle("Boost speech loudness", "Makes speech on the glasses' small speaker much louder and clearer (recommended)", s.speechBoost)
+            IntSlider("Glasses microphone gain", s.micGainX10, 5..80, 5, { "%.1fx".format(it / 10f) }) {
+                send(Frames.cmdSetParam(Frames.PARAM_MIC_GAIN_X10, it))
+            }
             Toggle("Announce status", "Say \"glasses connected\", \"AI ready\" and similar out loud", s.announceStates)
         }
 
@@ -185,15 +195,5 @@ private fun ProximitySettings(s: com.smartglasses.app.settings.AppSettings) {
         Text("The sensor sees a narrow cone straight ahead (about 25°). Glass, black or shiny surfaces, bright sunlight and " +
             "low obstacles below head height may not be detected. Don't rely on it alone.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun FlowRowCeiling(current: Int, onPick: (Int) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(30, 50, 70, 100).forEach { c ->
-            FilterChip(selected = current == c, onClick = { onPick(c) }, label = { Text("$c %") }, modifier = Modifier.heightIn(min = 48.dp))
-        }
     }
 }

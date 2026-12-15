@@ -10,7 +10,6 @@ import com.smartglasses.app.assistant.ProximityMonitor
 import com.smartglasses.app.assistant.StateAnnouncer
 import com.smartglasses.app.history.HistoryStore
 import kotlinx.coroutines.launch
-import com.smartglasses.app.ble.Frames
 import com.smartglasses.app.ble.GlassesLink
 import com.smartglasses.app.settings.AppSettings
 import com.smartglasses.app.speech.GlassesSpeaker
@@ -59,23 +58,7 @@ class GlassesApp : Application() {
         // Find + load the model immediately so it's ready by the first capture.
         describer.prepare()
         // Once per connection, push the app's settings to the glasses.
-        link.onFirstCaps = { caps ->
-            if (caps.hasImageNotify) {
-                link.sendCommand(Frames.cmdSetParam(Frames.PARAM_IMAGE_MODE, if (settings.fastPhotos.value) 1 else 0))
-            }
-            link.sendCommand(Frames.cmdU8(Frames.CMD_SET_VOLUME, settings.glassesVolume.value))
-            link.sendCommand(Frames.cmdSetParam(Frames.PARAM_HOLD_MS, settings.holdMs.value))
-            if (caps.ceiling != settings.glassesCeiling.value) {
-                link.sendCommand(Frames.cmdSetParam(Frames.PARAM_CEILING, settings.glassesCeiling.value))
-            }
-            if (caps.hasProximity) {
-                // Thresholds only. Never the on/off state: the glasses own it (off at boot), so a
-                // reconnect can't switch the beeper back on behind the wearer's back.
-                link.sendCommand(Frames.cmdSetParam(Frames.PARAM_TAP_GAP_MS, settings.tapGapMs.value))
-                settings.proxConfig().takeIf { it.problem() == null }?.let { link.sendCommand(Frames.cmdProxConfig(it)) }
-                link.sendCommand(Frames.cmdProximityQuery())
-            }
-        }
+        link.onFirstCaps = { caps -> settings.connectCommands(caps).forEach { link.sendCommand(it) } }
         tts  // start the TTS engine now, not on the first capture
         session.start()
         glassesMic.start()

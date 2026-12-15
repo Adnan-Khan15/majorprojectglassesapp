@@ -152,6 +152,17 @@ Follow-up in v0.6.1-test: speech loudness processing on the phone (high-pass 300
 | 6.1.3 | If still too soft: amp GAIN pin → GND (12 dB), ceiling back to 50 % | Louder by ~3 dB | |
 | 6.1.4 | Export Diagnostics → Latency log after 10 hold-to-talk questions; send the CSV | Breakdown of the ~8 s (photo, model, speech) | |
 
+### v0.7.2 checks: hold-to-talk fix, settings sent on connect
+
+**Status: implemented, awaiting hardware verification.** The tester's serial log (0.7.1) showed a real button hold ending at once (`question hit the 10 s cap`, `stopped after 1 blocks (25 ms)`), while the simulated hold (`h`) worked.
+
+| # | Step | Expected | Result |
+|---|---|---|---|
+| 7.2.1 | Hold the real button, ask, release after ~3 s; 5 times | Records as long as the button is held, no `10 s cap` line, question answered | not measured |
+| 7.2.2 | Hold for more than 10 s | Stops at 10 s with the `10 s cap` line, question answered | not measured |
+| 7.2.3 | Ceiling 60 % and mic gain 1.5x in Settings; restart the glasses, reconnect, `caps` | `ceiling 60%`, `mic gain 1.5x` | not measured |
+| 7.2.4 | Raise the ceiling in steps to 70 % (the app's maximum) | Note the highest clean setting; no rattle, no brownout restart | not measured |
+
 ## Phase 4: proximity mode (firmware 0.7.1, app 0.7.1)
 
 **Status: implemented, awaiting hardware verification.** Host tests cover the zone logic, hysteresis, debounce, approach escalation, critical latch, the critical prompt's question and listen window, faults and the button gestures (`pio test -e native`), and the app's alert flow, yes / no keywords and protocol parsing (`ProximityTest.kt`, `YesNoMatcherTest.kt`). No result has been recorded for the rows below yet. **0.7.1 (Phase 4b) changed only the critical prompt:** P.7–P.12 are rewritten and P.18–P.23 are new. The step-by-step sheet for the tester is [`PROXIMITY_TEST_TANISH.md`](PROXIMITY_TEST_TANISH.md); copy its results here.

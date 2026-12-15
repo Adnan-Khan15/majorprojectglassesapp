@@ -2,7 +2,7 @@
 
 **Read this first if you are continuing the project.** It records what has been built, why it was built that way, what is verified and what isn't, and exactly what comes next. Keep it updated at the end of every milestone.
 
-*Last updated: 2026-12-15, Phase 4b on branch `kshant` (app 0.7.1, firmware 0.7.1): a critical prompt is now answered by voice, **implemented, awaiting hardware verification**. Phase 4 proximity mode (0.7.0, 2026-12-14): the same status. Before that: 2026-11-19, the first v0.6.0-test results (v0.6.1); all Phase 3 milestones (M0–M8, plus M3.1) are on branch `phase3`.*
+*Last updated: 2026-12-15, v0.7.2 (app and firmware): hold-to-talk no longer ends at once, and ceiling + mic gain are sent on every connection (end of §10), **implemented, awaiting hardware verification**. Before that: Phase 4b on branch `kshant` (app 0.7.1, firmware 0.7.1): a critical prompt is now answered by voice, **implemented, awaiting hardware verification**. Phase 4 proximity mode (0.7.0, 2026-12-14): the same status. Before that: 2026-11-19, the first v0.6.0-test results (v0.6.1); all Phase 3 milestones (M0–M8, plus M3.1) are on branch `phase3`.*
 
 ---
 
@@ -18,7 +18,7 @@
 | v0.6.0-test results (2026-11-19) | Tester: mic, tones, distance, throughput, tap and hold-to-talk all **work**. Problems: **speech on the glasses is too quiet** (tones are fine) and answers take **~8 s**. v0.6.1 adds speech loudness processing; latency CSV requested to find where the 8 s goes |
 | Not yet verified | **Phase 4 proximity mode (all of it, see §10)**, speech loudness fix (v0.6.1), ToF calibration, STT spike, TalkBack pass, R8 release build |
 | Phase 4 branch | `kshant` (work for Phase 4 happens here; never pushed to `main`). Hardware tests by Tanish: [`PROXIMITY_TEST_TANISH.md`](PROXIMITY_TEST_TANISH.md) |
-| Automated tests | 99 Android unit tests, 31 firmware native tests, 5 Python tests, all passing (2026-12-15, Windows 11, JDK 17). The offline APKs are checked for network permissions by `scripts/check-apk-permissions.sh` (pass) |
+| Automated tests | 103 Android unit tests, 33 firmware native tests, 5 Python tests, all passing (2026-12-15, Windows 11, JDK 17). The offline APKs are checked for network permissions by `scripts/check-apk-permissions.sh` (pass) |
 
 **Status words:**
 - *Done (host-tested)*: built and covered by tests that run on a computer.
@@ -399,3 +399,8 @@ The full list is in [`TOF_TEST_PROTOCOL.md`](TOF_TEST_PROTOCOL.md), "Proximity m
 - Beeper without the phone.
 - 15 min soak.
 - Current draw with the mode on vs off: not measured, and no number is claimed.
+
+### v0.7.2 fixes (implemented, awaiting hardware verification)
+- **Hold-to-talk ended at once (tester's serial log, 0.7.1).** `pollButton()` read `now`, the hold handler then set `recordStartMs` to a later `millis()`, and `now - recordStartMs` underflowed, so the 10 s cap fired in the same loop. The simulated hold (`h`) skips that code. Fixed with a fresh `millis()` and `elapsed_ms()`, which is 0 when the start is later than `now`.
+- **Same pattern elsewhere:** the beeper's re-prompt cooldown (a reading queued before a prompt ended could skip the 10 s) and the downlink throughput test's idle check (the last frame's time is set by the Bluetooth task). Both fixed. The mic, speaker, ToF and prompt-phase timers were checked and can't hit it.
+- **Ceiling and mic gain:** both are saved in the app and sent on every connection, so flashing the merged .bin no longer loses them. Mic gain is new in Settings (default 1.0x). The ceiling is now a slider with a maximum of 70 % (default still 50 %): calculated as about 0.8 W into 8 Ω at the amp's 9 dB gain, not measured. A saved 100 % from an older app becomes 70 %.

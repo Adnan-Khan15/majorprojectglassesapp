@@ -198,7 +198,7 @@ private fun MicTools() {
         level?.let { l ->
             Text("rms %.1f dBFS · peak %.1f dBFS".format(l.rmsDbfs, l.peakDbfs))
             LinearProgressIndicator(progress = { ((l.rmsDbfs + 60f) / 60f).coerceIn(0f, 1f) }, Modifier.fillMaxWidth())
-            if (l.peakDbfs > -1f) Text("Clipping: lower the mic gain (serial: set micgain)", color = StatusColors.bad)
+            if (l.peakDbfs > -1f) Text("Clipping: lower the microphone gain in Settings", color = StatusColors.bad)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = {
