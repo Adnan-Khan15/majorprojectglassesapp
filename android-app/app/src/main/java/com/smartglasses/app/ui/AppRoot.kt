@@ -20,8 +20,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -57,11 +63,24 @@ fun AppRoot() {
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
     BackHandler(enabled = tab != Tab.HOME) { tab = Tab.HOME }
     Scaffold(
+        modifier = Modifier.fillMaxSize().nightGround(),
+        containerColor = Color.Transparent, contentColor = Neon.text,
         bottomBar = {
-            NavigationBar {
+            NavigationBar(
+                containerColor = Color(0xF20A0D15), tonalElevation = 0.dp,
+                modifier = Modifier.drawBehind {
+                    drawLine(Brush.horizontalGradient(listOf(Neon.cyan.copy(alpha = 0.7f), Neon.edge, Neon.pink.copy(alpha = 0.7f))),
+                        Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx())
+                },
+            ) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t, onClick = { tab = t }, label = { Text(t.label) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = Neon.cyan, selectedTextColor = Neon.cyan,
+                            indicatorColor = Neon.cyan.copy(alpha = 0.16f),
+                            unselectedIconColor = Neon.dim, unselectedTextColor = Neon.dim,
+                        ),
                         icon = {
                             Icon(when (t) {
                                 Tab.HOME -> Icons.Outlined.Home

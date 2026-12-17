@@ -92,19 +92,19 @@ fun ModelSetupCard(wifiOnly: Boolean = true) {
         val working = status is ModelStatus.Importing || status is ModelStatus.Verifying || download?.running == true
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (working) {
-                OutlinedButton(onClick = actions::cancel) { Text("Cancel") }
+                OutlinedButton(shape = Hud.button, onClick = actions::cancel) { Text("Cancel") }
             } else {
-                Button(onClick = { picker.launch(arrayOf("*/*")) }) {
+                Button(shape = Hud.button, onClick = { picker.launch(arrayOf("*/*")) }) {
                     Text(if (status is ModelStatus.Ready) "Re-import" else "Import from file")
                 }
                 if (ModelDownloader.AVAILABLE && status !is ModelStatus.Ready) {
-                    OutlinedButton(onClick = { actions.startDownload(wifiOnly) }) {
+                    OutlinedButton(shape = Hud.button, onClick = { actions.startDownload(wifiOnly) }) {
                         Text(if ((download?.downloaded ?: 0) > 0) "Resume download" else "Download")
                     }
                 }
-                OutlinedButton(onClick = actions::rescan) { Text("Rescan") }
+                OutlinedButton(shape = Hud.button, onClick = actions::rescan) { Text("Rescan") }
                 if (status is ModelStatus.Ready || status is ModelStatus.Corrupt) {
-                    OutlinedButton(onClick = { confirmDelete = true }) { Text("Delete") }
+                    OutlinedButton(shape = Hud.button, onClick = { confirmDelete = true }) { Text("Delete") }
                 }
             }
         }

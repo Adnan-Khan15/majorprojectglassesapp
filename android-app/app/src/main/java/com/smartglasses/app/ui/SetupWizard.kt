@@ -36,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -72,29 +73,29 @@ fun SetupWizard(onDone: () -> Unit) {
     @Suppress("UNUSED_EXPRESSION") tick
 
     val hasBt = Permissions.hasBluetooth(context)
-    Surface(Modifier.fillMaxSize()) {
+    Surface(Modifier.fillMaxSize().nightGround(), color = Color.Transparent, contentColor = Neon.text) {
         Column(
             Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text("Set up your glasses", style = MaterialTheme.typography.headlineMedium)
+            ScreenTitle("Set up your glasses", "सेटअप")
             Text("Only Bluetooth access is needed to start; you can finish the other steps later in Settings.",
                 style = MaterialTheme.typography.bodyLarge)
 
             Step(1, "Bluetooth access", hasBt,
                 "The app talks to the glasses over Bluetooth. Android calls this \"Nearby devices\". Your location is never used.") {
-                Button(onClick = { bt.launch(Permissions.BLUETOOTH) }) { Text("Allow Bluetooth access") }
-                OutlinedButton(onClick = {
+                Button(shape = Hud.button, onClick = { bt.launch(Permissions.BLUETOOTH) }) { Text("Allow Bluetooth access") }
+                OutlinedButton(shape = Hud.button, onClick = {
                     context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
                 }) { Text("Open app settings (if you tapped \"Don't allow\")") }
             }
             Step(2, "Notifications (recommended)", Permissions.hasNotifications(context),
                 "A small notification keeps the connection alive while the phone is locked.") {
-                if (Build.VERSION.SDK_INT >= 33) Button(onClick = { single.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Allow notifications") }
+                if (Build.VERSION.SDK_INT >= 33) Button(shape = Hud.button, onClick = { single.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Allow notifications") }
             }
             Step(3, "Microphone (optional)", Permissions.hasMic(context),
                 "Only for asking questions with the phone's microphone. The glasses have their own microphone.") {
-                Button(onClick = { single.launch(Manifest.permission.RECORD_AUDIO) }) { Text("Allow microphone") }
+                Button(shape = Hud.button, onClick = { single.launch(Manifest.permission.RECORD_AUDIO) }) { Text("Allow microphone") }
             }
             Step(4, "AI model", model is ModelStatus.Ready,
                 "Download gemma-4-E2B-it.litertlm (2.59 GB) to this phone, then import it here. Until then, photos are described with a basic labeller.") {
@@ -113,7 +114,7 @@ fun SetupWizard(onDone: () -> Unit) {
                 LanguageStatus()
             }
 
-            Button(onClick = onDone, enabled = hasBt, modifier = Modifier.fillMaxWidth()) {
+            Button(shape = Hud.button, onClick = onDone, enabled = hasBt, modifier = Modifier.fillMaxWidth()) {
                 Text(if (hasBt) "Continue" else "Allow Bluetooth access to continue")
             }
         }

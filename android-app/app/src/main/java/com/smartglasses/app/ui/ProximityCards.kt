@@ -1,13 +1,14 @@
 package com.smartglasses.app.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
@@ -46,7 +47,7 @@ fun ProximityQuickToggle() {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).semantics(mergeDescendants = true) {
             stateDescription = if (ui.on) "on" else "off"
-        },
+        }.hudPanel(Hud.chip, brackets = false).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -76,7 +77,8 @@ fun CriticalAlertCard() {
     val bg = if (a.finished) MaterialTheme.colorScheme.errorContainer else Color(0xFFB00020)
     val fg = if (a.finished) MaterialTheme.colorScheme.onErrorContainer else Color.White
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(bg).padding(16.dp)
+        Modifier.fillMaxWidth().clip(Hud.panel).background(bg)
+            .border(2.dp, if (a.finished) StatusColors.bad.copy(alpha = 0.6f) else StatusColors.bad, Hud.panel).padding(16.dp)
             // TalkBack reads the outcome. Not the open prompt: the phone would say "yes or no" into the
             // glasses' open mic (the alert itself is announced by ProximityMonitor, the question is spoken).
             .semantics { if (!a.open) liveRegion = LiveRegionMode.Assertive },
@@ -88,7 +90,8 @@ fun CriticalAlertCard() {
         Text("Distance when the alert went off: $dist", color = fg, style = MaterialTheme.typography.bodyLarge)
         Text(statusLine(a), color = fg, style = MaterialTheme.typography.titleMedium)
         a.description?.let { Text("“$it”", color = fg, style = MaterialTheme.typography.titleLarge) }
-        if (a.finished) OutlinedButton(onClick = { app.proximity.dismissAlert() }, modifier = Modifier.heightIn(min = 48.dp)) {
+        if (a.finished) OutlinedButton(shape = Hud.button, border = BorderStroke(1.dp, fg.copy(alpha = 0.7f)),
+            onClick = { app.proximity.dismissAlert() }, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Dismiss", color = fg)
         }
     }

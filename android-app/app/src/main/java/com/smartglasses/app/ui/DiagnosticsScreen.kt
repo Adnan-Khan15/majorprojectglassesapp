@@ -67,7 +67,7 @@ private suspend fun readTof(link: GlassesLink, samples: Int): TofReading? = coro
 @Composable
 fun DiagnosticsScreen() {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("Diagnostics", style = MaterialTheme.typography.headlineMedium)
+        ScreenTitle("Diagnostics", "तपासणी · जाँच")
         Text("Tester tools. Each matches a test in docs/HARDWARE_TESTS.md.", style = MaterialTheme.typography.bodyMedium)
         GlassesTools()
         TofTools()
@@ -94,15 +94,15 @@ private fun GlassesTools() {
             ?: "No v2 glasses connected", style = MaterialTheme.typography.bodyMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(500, 1000, 2000, 3000).forEach { hz ->
-                OutlinedButton(onClick = { scope.launch { app.link.sendCommand(Frames.cmdTone(hz, 1000)) } }) { Text("Tone $hz Hz") }
+                OutlinedButton(shape = Hud.button, onClick = { scope.launch { app.link.sendCommand(Frames.cmdTone(hz, 1000)) } }) { Text("Tone $hz Hz") }
             }
-            OutlinedButton(onClick = {
+            OutlinedButton(shape = Hud.button, onClick = {
                 scope.launch {
                     val r = app.speech.say(Utterance("This is a test of the glasses speaker. A blue pen with Pentel written on it, about thirty five centimetres.", Lang.EN))
                     result = "Spoken on ${r.where}" + (r.startedAfterMs?.let { ", audio after $it ms" } ?: "") + (r.error?.let { " · $it" } ?: "")
                 }
             }) { Text("Speak test sentence") }
-            OutlinedButton(onClick = {
+            OutlinedButton(shape = Hud.button, onClick = {
                 scope.launch {
                     val t0 = android.os.SystemClock.elapsedRealtime()
                     val ok = coroutineScope {
@@ -150,7 +150,7 @@ private fun TofTools() {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val p = points.firstOrNull { it.trueMm == mm }
                 Text("${mm / 10} cm: " + (p?.let { "measured ${it.measuredMm} mm" } ?: "-"), Modifier.weight(1f))
-                OutlinedButton(onClick = {
+                OutlinedButton(shape = Hud.button, onClick = {
                     scope.launch {
                         live = false
                         val r = readTof(app.link, 7)
@@ -163,10 +163,10 @@ private fun TofTools() {
         val fit = TofCalibration.fit(points.toList())
         fit?.let { Text("Fit: true = %.3f × measured %+d mm (worst error after fit %d mm)".format(it.scale, it.offsetMm, it.maxResidualMm)) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(enabled = fit != null, onClick = {
+            OutlinedButton(shape = Hud.button, enabled = fit != null, onClick = {
                 fit?.let { app.settings.tofScale.set(it.scale); app.settings.tofOffsetMm.set(it.offsetMm); calMsg = "Saved." }
             }) { Text("Save calibration") }
-            OutlinedButton(onClick = {
+            OutlinedButton(shape = Hud.button, onClick = {
                 points.clear(); app.settings.tofScale.set(1f); app.settings.tofOffsetMm.set(0); calMsg = "Calibration reset."
             }) { Text("Reset") }
         }
@@ -205,7 +205,7 @@ private fun MicTools() {
             if (l.peakDbfs > -1f) Text("Clipping: lower the microphone gain in Settings", color = StatusColors.bad)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = {
+            OutlinedButton(shape = Hud.button, onClick = {
                 scope.launch {
                     meter = false
                     msg = "Recording 3 s on the glasses… speak now"
@@ -214,7 +214,7 @@ private fun MicTools() {
                     msg = app.glassesMic.micTest.value?.let { "Got ${it.size / 16} ms. Tap Play." } ?: "No audio arrived"
                 }
             }) { Text("Mic test: record 3 s") }
-            OutlinedButton(enabled = testPcm != null, onClick = { scope.launch { testPcm?.let { PcmPlayer.play(it) } } }) { Text("Play on phone") }
+            OutlinedButton(shape = Hud.button, enabled = testPcm != null, onClick = { scope.launch { testPcm?.let { PcmPlayer.play(it) } } }) { Text("Play on phone") }
         }
         if (msg.isNotEmpty()) Text(msg, style = MaterialTheme.typography.bodySmall)
     }
@@ -241,8 +241,8 @@ private fun LinkTools() {
             Text("Request 2M PHY")
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(enabled = !running, onClick = { run("Uplink") { ThroughputTest(app.link).uplink(100_000).toString() } }) { Text("Uplink 100 KB") }
-            OutlinedButton(enabled = !running, onClick = { run("Downlink") { ThroughputTest(app.link).downlink(100_000, 244).toString() } }) { Text("Downlink 100 KB") }
+            OutlinedButton(shape = Hud.button, enabled = !running, onClick = { run("Uplink") { ThroughputTest(app.link).uplink(100_000).toString() } }) { Text("Uplink 100 KB") }
+            OutlinedButton(shape = Hud.button, enabled = !running, onClick = { run("Downlink") { ThroughputTest(app.link).downlink(100_000, 244).toString() } }) { Text("Downlink 100 KB") }
         }
         results.take(8).forEach { Text(it, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
     }
@@ -266,9 +266,9 @@ private fun LatencyTools() {
     Section("Latency log") {
         Text("$rows interactions logged. Analyse with scripts/latency_report.py (p50/p90 per stage, needs ≥ 10 runs).")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(enabled = rows > 0, onClick = { export.launch("latency.csv") }) { Text("Export CSV") }
-            OutlinedButton(enabled = rows > 0, onClick = { app.latencyLog.clear(); rows = 0 }) { Text("Clear") }
-            OutlinedButton(onClick = { rows = app.latencyLog.rowCount() }) { Text("Refresh") }
+            OutlinedButton(shape = Hud.button, enabled = rows > 0, onClick = { export.launch("latency.csv") }) { Text("Export CSV") }
+            OutlinedButton(shape = Hud.button, enabled = rows > 0, onClick = { app.latencyLog.clear(); rows = 0 }) { Text("Clear") }
+            OutlinedButton(shape = Hud.button, onClick = { rows = app.latencyLog.rowCount() }) { Text("Refresh") }
         }
     }
 }

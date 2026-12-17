@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -17,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -108,7 +108,7 @@ fun HomeScreen(onOpenSettings: () -> Unit, vm: AssistantViewModel = viewModel())
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text("Glasses", style = MaterialTheme.typography.headlineMedium)
+        ScreenTitle("Glasses", "चष्मा · चश्मा")
         CriticalAlertCard()
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             StatusChip(Icons.Outlined.Bluetooth, "Glasses", glassesValue,
@@ -126,6 +126,7 @@ fun HomeScreen(onOpenSettings: () -> Unit, vm: AssistantViewModel = viewModel())
         BigAction("Describe what's ahead", Icons.Outlined.CameraAlt, enabled = connected) { app.session.describeNow() }
         PhoneMicButton(enabled = model is ModelState.Ready)
         OutlinedButton(
+            shape = Hud.button,
             onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
         ) {
@@ -219,8 +220,8 @@ private fun ResultCard(run: AssistantRun, onRetry: () -> Unit, onReplay: () -> U
                 Text(run.sentence, style = MaterialTheme.typography.titleLarge)
                 DistanceBadge(run.source, run.tof)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onReplay, modifier = Modifier.heightIn(min = 48.dp)) { Icon(Icons.Outlined.Replay, null); Spacer(Modifier.width(6.dp)); Text("Replay") }
-                    OutlinedButton(onClick = onStop, modifier = Modifier.heightIn(min = 48.dp)) { Icon(Icons.Outlined.Stop, null); Spacer(Modifier.width(6.dp)); Text("Stop") }
+                    OutlinedButton(shape = Hud.button, onClick = onReplay, modifier = Modifier.heightIn(min = 48.dp)) { Icon(Icons.Outlined.Replay, null); Spacer(Modifier.width(6.dp)); Text("Replay") }
+                    OutlinedButton(shape = Hud.button, onClick = onStop, modifier = Modifier.heightIn(min = 48.dp)) { Icon(Icons.Outlined.Stop, null); Spacer(Modifier.width(6.dp)); Text("Stop") }
                 }
                 Text(timingLine(run.timing) + " · spoken on ${run.spokenOn}", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -228,7 +229,7 @@ private fun ResultCard(run: AssistantRun, onRetry: () -> Unit, onReplay: () -> U
             }
             is AssistantRun.Error -> PhotoRow(run.preview) {
                 Text(run.message, style = MaterialTheme.typography.titleMedium, color = StatusColors.bad)
-                if (run.canRetry) OutlinedButton(onClick = onRetry, modifier = Modifier.heightIn(min = 48.dp)) { Text("Try again") }
+                if (run.canRetry) OutlinedButton(shape = Hud.button, onClick = onRetry, modifier = Modifier.heightIn(min = 48.dp)) { Text("Try again") }
             }
         }
     }
@@ -253,7 +254,7 @@ private fun DistanceBadge(source: Source, tof: TofReading?) {
 private fun PhotoRow(preview: android.graphics.Bitmap?, content: @Composable () -> Unit) {
     Row(verticalAlignment = Alignment.Top) {
         if (preview != null) {
-            Image(preview.asImageBitmap(), "Photo the answer is about", Modifier.size(96.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
+            Image(preview.asImageBitmap(), "Photo the answer is about", Modifier.size(96.dp).clip(Hud.photo).border(1.dp, Neon.cyan.copy(alpha = 0.5f), Hud.photo), contentScale = ContentScale.Crop)
             Spacer(Modifier.width(12.dp))
         }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { content() }

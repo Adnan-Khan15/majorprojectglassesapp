@@ -90,7 +90,7 @@ fun LanguageStatus() {
                 "4. Come back and tap Check again.\n" +
                 "Afterwards the phone can go back to its own engine: this app uses Google's by itself for a language the other one lacks. " +
                 "Only voices that work without the internet are used. The names differ a little between phones.", style = MaterialTheme.typography.bodySmall)
-            OutlinedButton(onClick = { open(context, "com.android.settings.TTS_SETTINGS", Settings.ACTION_ACCESSIBILITY_SETTINGS) }) { Text("Open Text-to-speech settings") }
+            OutlinedButton(shape = Hud.button, onClick = { open(context, "com.android.settings.TTS_SETTINGS", Settings.ACTION_ACCESSIBILITY_SETTINGS) }) { Text("Open Text-to-speech settings") }
         }
         if (!hears && lang != Lang.EN) {
             val downloadable = app.androidStt.available && (recognition == null || recognition?.isDownloadable(lang) == true)
@@ -98,10 +98,10 @@ fun LanguageStatus() {
                 ", so say them in English, for example \"read this\" or \"change language\".", style = MaterialTheme.typography.bodySmall)
             if (downloadable) {
                 Text("You can ask the phone to download it. The phone does the download, not this app.", style = MaterialTheme.typography.bodySmall)
-                OutlinedButton(onClick = { app.appScope.launch { app.androidStt.requestDownload(lang); app.androidStt.refreshSupport(); checked++ } }) { Text("Download ${lang.english} recognition") }
+                OutlinedButton(shape = Hud.button, onClick = { app.appScope.launch { app.androidStt.requestDownload(lang); app.androidStt.refreshSupport(); checked++ } }) { Text("Download ${lang.english} recognition") }
             }
         }
-        if (!voice || !hears) OutlinedButton(onClick = { checkAgain() }) { Text("Check again") }
+        if (!voice || !hears) OutlinedButton(shape = Hud.button, onClick = { checkAgain() }) { Text("Check again") }
     }
 }
 
@@ -134,6 +134,6 @@ fun LanguageDiagnostics() {
                 if (r.pending.isNotEmpty()) Text("Downloading: ${r.pending.joinToString()}", style = MaterialTheme.typography.bodySmall)
             }
         }
-        OutlinedButton(onClick = { app.appScope.launch { app.tts.refreshVoices(); app.androidStt.refreshSupport(); checked++ } }) { Text("Check again") }
+        OutlinedButton(shape = Hud.button, onClick = { app.appScope.launch { app.tts.refreshVoices(); app.androidStt.refreshSupport(); checked++ } }) { Text("Check again") }
     }
 }

@@ -4,6 +4,10 @@ Camera glasses that tell a blind or low-vision wearer what's in front of them, a
 
 - **Tap** the button on the frame: *"a blue pen with Pentel written on it, about 35 centimetres"*
 - **Hold** the button and ask: *"Where are my keys?"* → *"Your keys are on the table in front of you. It's about 45 centimetres away."*
+- **Point at print** and tap: medicine labels, prescriptions, letters and bills are read aloud (only what is really printed).
+- **Triple tap** for the proximity beeper: the glasses beep faster as something gets closer, and ask *"Something very close. Want to know what it is?"* when it's very close.
+- **English, Hindi or Marathi**, for the voice, the spoken questions and the answers.
+- **Battery** is announced when the glasses connect, and a warning is spoken when it gets low.
 
 Everything runs on the glasses and an Android phone, **offline**. The AI model lives on the phone, nothing is sent to the cloud, and the offline build of the app has no internet permission at all.
 
@@ -14,7 +18,15 @@ This is a BE major project with two parts:
 | [`android-app/`](android-app) | Android app (Kotlin, Jetpack Compose): Bluetooth link, on-device AI, speech, UI |
 | [`esp32-firmware/`](esp32-firmware) | Firmware for the Seeed XIAO ESP32S3 Sense on the glasses (PlatformIO / Arduino) |
 
-**Status:** Phase 3 (milestones M0–M8) is implemented on the `phase3` branch. The link, a tap with distance, and throughput have been run on the real glasses. Speech on the glasses, hold-to-talk and the new UI are **implemented, awaiting hardware verification**. Details: [docs/PROGRESS.md](docs/PROGRESS.md).
+**Status:** app and firmware **0.9.1** on the `tanish` branch (release [`v0.9.1-tanish`](../../releases/tag/v0.9.1-tanish)). Run on the real glasses: the link, tap with distance, throughput, hold-to-talk, the critical proximity prompt answered by voice, Marathi answers with distances, and battery and charging reports. Everything else that touches the hardware is **implemented, awaiting hardware verification**: text reading, the full proximity test list, the 0.9.1 battery fixes and the distance sensor on USB power (see [Troubleshooting](#troubleshooting)). Details: [docs/PROGRESS.md](docs/PROGRESS.md).
+
+| Version | What it added |
+|---|---|
+| 0.6 (Phase 3) | Speech on the glasses' speaker, hold-to-talk with the glasses' mic, fast photo transfer, the four-tab app |
+| 0.7 (Phase 4) | Proximity beeper on the glasses (triple tap), critical prompt answered by voice or a tap |
+| 0.8 (Phase 5) | Text reading (medicines, prescriptions, documents), English / Hindi / Marathi, high-res photo for print, photos no longer mirrored, louder speech |
+| 0.9.0 | Battery level: percent on connect, low warning, Home chip updated every 5 minutes |
+| 0.9.1 | Charging detection (no fake level on a charger), no false "charging" after a hold, Hindi / Marathi answers quoting English print accepted, `tofraw` diagnostics, end-to-end smoke test, Neo-Tokyo night look for the app |
 
 ---
 
@@ -42,6 +54,27 @@ This is a BE major project with two parts:
   - The app never lets the AI say a path, stairs or a road is safe ("I can't tell if it's safe"). If the target isn't visible it says "I can't see it", and when unsure it says "I think…".
 - **Pressing the button while it's talking** stops the speech at once.
 - Every failure is spoken, for example "I didn't catch that, please try again", "I couldn't get a photo", or "I'm still starting up, about 20 seconds".
+- **Print (0.8):** a tap on a medicine says the name, strength, form and expiry; a prescription gives the doctor, date and medicines with their schedules; a letter or bill says what it is and reads the first lines. Hold and say "read this", "read all", "what medicine", "expiry" or "change language". For print the glasses take one high-res photo ("Reading…").
+- **Proximity beeper (0.7):** triple tap switches it on or off (always off when the glasses start). Beeps go slow below 1.2 m, medium below 70 cm, fast below 40 cm. Below 25 cm a siren sounds and the phone asks "Something very close. Want to know what it is?": say yes or tap for a description, say no or stay silent to ignore it.
+- **Language (0.8):** asked on the glasses at the first connection, or in the setup wizard, Settings, or by voice. Printed text is never translated; it is read in the voice of its own script.
+- **Battery (0.9):** "Glasses connected. Battery 64 percent." when the glasses connect (with Settings → Announce status), or "Battery charging." while on a charger. "Battery low" is always spoken once when the level falls below 10 %. Routine reports every 5 minutes only update the app.
+
+### The button
+
+| Gesture | What it does |
+|---|---|
+| Single tap | Describe what's ahead (or read the print), with the distance. Decided about 0.4 s after release, so a triple tap can be told apart |
+| Hold | Ask a question (the photo is taken at release) |
+| Triple tap | Proximity beeper on / off, always, even during a prompt |
+| Single tap during a critical prompt | Yes: describe the close object |
+| Double tap | Nothing |
+| While the language menu is open | 1, 2 or 3 taps choose English, Hindi or Marathi; hold does nothing |
+
+### Safety rules
+- Nothing about a medicine is spoken that isn't printed: every number, unit and date is checked against the recognised text, both text recognisers must agree on a strength, and one doubtful strength silences them all.
+- Dose questions are never answered by the AI. Any dosing content in the AI's answers is replaced by "I can't give dosing advice…", in all three languages.
+- The AI never says a path, stairs or a road is safe, and never gives its own distances: distances only come from the sensor.
+- The proximity beeper is a help, not a guarantee: it sees a narrow cone straight ahead and misses low obstacles, glass, and black or shiny surfaces.
 
 ---
 
@@ -49,11 +82,11 @@ This is a BE major project with two parts:
 
 You need: an **Android 12+** phone with Bluetooth (8 GB RAM recommended; tested on a Galaxy S24 / Android 17), about **5.5 GB free** while importing the model, the glasses, and a computer with Chrome or Edge to flash them.
 
-The latest test build is on the [**Releases page**](../../releases) (the newest `v0.x.x-test` pre-release).
+The latest test build is on the [**Releases page**](../../releases): **[`v0.9.1-tanish`](../../releases/tag/v0.9.1-tanish)** has `SmartGlasses-0.9.1.apk` and `SmartGlasses-0.9.1-firmware.zip` (flashing guide and SHA-256 inside). Older builds are the `v0.x.x-test` pre-releases.
 
 ### 1. App
 1. Uninstall any older version of the app (v0.3 bundled the model and takes ~5 GB).
-2. Download **`SmartGlasses-…-test.apk`** from the release onto the phone and open it. Allow "install from this source"; if Play Protect complains: **More details → Install anyway**.
+2. Download the **APK** from the release onto the phone and open it. Allow "install from this source"; if Play Protect complains: **More details → Install anyway**.
 3. The setup wizard asks for **Nearby devices** (Bluetooth, required), notifications (recommended) and microphone (optional, for asking with the phone's mic).
 
 ### 2. AI model (once)
@@ -72,10 +105,11 @@ scripts/fetch-model.sh --push   # download + verify once, then adb push to the a
 </details>
 
 ### 3. Firmware
-1. Download **`smartglasses-firmware-…-merged.bin`** from the same release.
+1. Download the **firmware zip** from the same release and unzip it. It contains `SmartGlasses-0.9.1-…-merged.bin` (older releases: `smartglasses-firmware-…-merged.bin`).
 2. In Chrome or Edge, open **https://espressif.github.io/esptool-js/**.
 3. Plug the board in with a USB-C **data** cable (hold **B/BOOT** while plugging in if it isn't detected), then **Connect**.
-4. Flash address **`0x0`**, choose the file, **Program**, then press **R/RESET**.
+4. Flash address **`0x0`**, choose the merged file, **Program**, then press **R/RESET**.
+5. The merged image resets the board's saved settings; the app sends its own again when it connects. To keep them, flash the four separate files instead (`FLASH_README.txt` in the zip).
 
 **Or with the Arduino IDE:** open [`esp32-firmware/arduino/SmartGlasses/SmartGlasses.ino`](esp32-firmware/arduino/SmartGlasses). Its [README](esp32-firmware/arduino/SmartGlasses/README.md) lists the exact setup: esp32 core **2.0.17**, libraries NimBLE-Arduino + Pololu VL53L0X, board XIAO_ESP32S3, **PSRAM: OPI PSRAM**, USB CDC On Boot: Enabled.
 
@@ -108,12 +142,14 @@ The firmware and the app go together: install both from the same release.
 
 | Screen | What's there |
 |---|---|
-| **Home** | Status chips: Glasses, AI model, Speech (tap one for details). **Describe what's ahead**, **Hold to ask with phone mic**, **Try with a photo**. The latest result: photo, question, answer, distance quality, **Replay / Stop** |
-| **History** | Every interaction with thumbnail, question and answer. The detail view shows the photo, transcript, distance reading (median, valid samples, spread, flags), latency per stage and the raw model reply. **Export JSON / CSV**, delete |
-| **Settings** | Speak on (glasses / phone / both), volume, loudness ceiling, microphone gain, speech rate, announce status, answer length, units, speech recogniser, hold time, distance region, fast photo transfer, AI model |
-| **Diagnostics** | Test tones, test sentence, ping; live distance and the **calibration walk-through**; mic level meter and mic test with playback; Bluetooth throughput; latency log export; speech-recognition spike; Bluetooth log |
+| **Home** | Status chips: Glasses (with **battery %**, "low" or "charging"), AI model, Speech (tap one for details: firmware, sensors, battery voltage and age of the reading). **Proximity beeper** switch and the red **CRITICAL** card during a prompt. **Describe what's ahead**, **Hold to ask with phone mic**, **Try with a photo**. The latest result: photo, question, answer, distance quality, **Replay / Stop** |
+| **History** | Every interaction with thumbnail, question and answer (also "proximity alert" / "proximity show" and reading results). The detail view shows the photo, transcript, distance reading (median, valid samples, spread, flags), recognised text and dose checks, latency per stage and the raw model reply. **Export JSON / CSV**, delete |
+| **Settings** | Language; speak on (glasses / phone / both), volume, loudness ceiling, speech loudness, microphone gain, speech rate, announce status, answer length, units, speech recogniser, strict dose check, hold time, multi-tap window, distance region, fast photo transfer; proximity zones, listen window and cooldown; AI model |
+| **Diagnostics** | Test tones, test sentence, ping; live distance and the **calibration walk-through**; proximity zone and sensor faults; text reading of the last photo (both recognisers, dose comparisons); voices and recognition languages found; mic level meter and mic test with playback; Bluetooth throughput; latency log export; speech-recognition spike; Bluetooth log |
 
 Built for TalkBack: labelled controls, polite live regions for status and results, targets ≥ 48 dp, status never shown by colour alone, larger type, haptics on connection changes, and (optional) spoken status ("Glasses connected", "AI ready").
+
+**Look (0.9.1):** a Neo-Tokyo night HUD: dark night background with a faint grid, neon cyan for actions and selection, pink accents, panels with cut corners and corner brackets, the Chakra Petch font for titles and buttons, and a Marathi / Hindi tag beside each screen title (TalkBack doesn't read it). It changes only the look: every label and TalkBack description is unchanged. The design record is [`DESIGN.md`](DESIGN.md).
 
 ---
 
@@ -127,7 +163,7 @@ The glasses are a BLE GATT server named `SmartGlasses`, service `6e1a0001-4b7d-4
 | IMAGE_DATA | `…0003…` | glasses → phone | indicate | Photo in ≤ 244 B chunks, each acknowledged (slow path, used for resends) |
 | RESULT_TEXT | `…0004…` | phone → glasses | write | The spoken sentence as text (logged on the serial console) |
 | COMMAND | `…0005…` | phone → glasses | write | Capture, stop playback, volume, tone, capabilities, ping, resend/abort photo, throughput test, settings, mic monitor/test, distance read, earcon |
-| EVENT | `…0006…` | glasses → phone | notify | Button down/up, hold, recording start/stop, photo captured, **distance result**, playback started/done, underrun, **credits**, errors, capabilities, mic level, **battery** (0.9.0: mV, %, low / charging flags; every 5 min, at once when it becomes low or a charger goes in or out, and on `CMD_BATTERY_READ`) |
+| EVENT | `…0006…` | glasses → phone | notify | Button down/up, hold, recording start/stop, photo captured, **distance result**, playback started/done, underrun, **credits**, errors, capabilities, mic level, proximity state / zone / alert / sensor fault (0.7), language menu (0.8), **battery** (0.9.0: mV, %, flags 1 = low, 2 = unknown, 4 = charging (0.9.1); every 5 min, at once when it becomes low or a charger goes in or out, and on `CMD_BATTERY_READ`) |
 | AUDIO_UP | `…0007…` | glasses → phone | notify | 8-byte header (stream, flags, sequence, ADPCM state) + data: question audio (stream 1), mic test (4), **fast photo chunks** (5), throughput test (3) |
 | AUDIO_DOWN | `…0008…` | phone → glasses | write without response | Spoken answer (stream 2): 25 ms IMA ADPCM frames, sent only within the glasses' credits |
 
@@ -151,7 +187,7 @@ cd android-app
 # Firmware (pip install platformio)
 cd esp32-firmware
 pio run -t upload -t monitor            # build, flash, serial monitor at 115200
-pio test -e native                      # host tests: ADPCM, CRC-32, ToF filter, frame layouts
+pio test -e native                      # host tests: ADPCM, CRC-32, ToF filter, frames, proximity, gestures, language menu, battery
 python3 ../scripts/make_arduino_sketch.py   # regenerate the Arduino IDE sketch after ANY firmware change
 
 # Scripts
@@ -169,31 +205,37 @@ android-app/app/src/main/java/com/smartglasses/app/
 ├── GlassesApp.kt          process-wide wiring: link, model, speech, session, history
 ├── ai/        ModelStore (import/verify) · GemmaVision (LiteRT-LM, vision + audio) · SceneDescriber
 │              AnswerComposer (distance + safety rules) · TofCalibration · MlKitVision
-├── assistant/ AssistantSession (the one pipeline) · StateAnnouncer · BatteryMonitor + BatteryTracker
+├── assistant/ AssistantSession (the one pipeline) · QuestionRouter · StateAnnouncer · LanguageMenu
+│              ProximityTracker + ProximityMonitor · YesNoRecogniser · BatteryMonitor + BatteryTracker
 ├── audio/     ImaAdpcm · Wav · Resampler · SpeechFramer + CreditWindow · PcmPlayer
 ├── ble/       GlassesLink · GlassesBleManager · Frames · ImageAssembler · ThroughputTest
-├── speech/    SpeechOutput (glasses/phone/both) · GlassesSpeaker (credit-paced stream) · TtsEngine
+├── lang/      Phrases (all fixed wording, 3 languages) · Languages · OutputLanguage
+├── reading/   Reader · OcrEngine · TextClassifier · MedicineParser · PrescriptionParser · ReadingComposer
+│              SpokenGuard · DosingText · DosageCodes
+├── speech/    SpeechOutput (glasses/phone/both) · GlassesSpeaker (credit-paced stream) · TtsEngine · VoiceChooser
 ├── voice/     PhoneMic · SpeechToText (Android on-device) · GlassesMicReceiver · SttSpike
 ├── history/   HistoryStore    metrics/ InteractionTimeline · LatencyLog    settings/ AppSettings
-└── ui/        AppRoot · SetupWizard · Home · History · Settings · Diagnostics screens
+└── ui/        Theme + Components (Neo-Tokyo HUD) · AppRoot · SetupWizard · Home · History · Settings · Diagnostics
 
 esp32-firmware/
 ├── include/   pins.h · glasses_protocol.h
-├── lib/glasses_core/  ima_adpcm · crc32 · tof_filter · glasses_frames · battery   (pure C, host-tested)
-└── src/       main (button state machine, capture) · ble_link · camera · tof · speaker · mic
+├── lib/glasses_core/  ima_adpcm · crc32 · tof_filter · glasses_frames · proximity · button_seq · menu_mode
+│                      · jpeg_size · battery   (pure C, host-tested)
+└── src/       main (button gestures, capture) · ble_link · camera · tof · prox_mode · speaker · mic
                · console (serial test commands) · settings (NVS) · throughput · battery_adc
 ```
 
 ### Serial console (115200 baud)
 
-`p` tap · `h` 2 s hold-to-talk · `big` (one high-res photo) · `cam` (sensor model, photo size, flip / mirror) · `bat` (battery: pin and battery mV, %, flags) · `tofraw 5` (raw distance readings with the sensor's status, signal, ambient light) · `caps` · `tone 1000 500` · `vol 100` · `ceil 50` · `mic 3` (level meter) · `tof 10` · `set hold|tofn|tofb|micgain <v>` · `?`
+`p` tap · `tt` / `ttt` double / triple tap · `h` 2 s hold-to-talk · `beeper on|off` · `live` (proximity readings) · `crit` (simulated critical prompt) · `big` (one high-res photo) · `cam` (sensor model, photo size, flip / mirror) · `bat` (battery: pin and battery mV, %, flags) · `tofraw 5` (raw distance readings with the sensor's status, signal, ambient light) · `caps` · `tone 1000 500` · `vol 100` · `ceil 50` · `mic 3` (level meter) · `tof 10` · `set hold|tofn|tofb|micgain <v>` · `?`
 
 ---
 
 ## Testing
 
-- **Automated** (computer only): 222 Android unit tests, 47 firmware native tests and 5 Python tests. They cover the protocol bytes, ADPCM golden vectors, photo reassembly (including lost chunks and CRC), the model store state machine, the answer composer (distance rules, rounding, units, safety wording, centre rule), the JSON contract, the mic stream, history export, calibration and the scripts.
-- **On hardware:** [docs/HARDWARE_TESTS.md](docs/HARDWARE_TESTS.md) (per milestone, with expected output), [docs/TOF_TEST_PROTOCOL.md](docs/TOF_TEST_PROTOCOL.md) (distance accuracy) and [docs/STT_SPIKE.md](docs/STT_SPIKE.md) (speech recognition).
+- **Automated** (computer only): 222 Android unit tests, 47 firmware native tests and 5 Python tests. They cover the protocol bytes, ADPCM golden vectors, photo reassembly (including lost chunks and CRC), the model store state machine, the answer composer (distance rules, rounding, units, safety wording, centre rule), the JSON contract, the mic stream, history export, calibration, proximity zones and prompts, button gestures, the language menu, medicine and prescription parsing (including 4,000 random labels), the dosing guard, the output-language check, battery percent / low / charging, and the scripts.
+- **End-to-end smoke test** ([`scripts/e2e_smoke.py`](scripts/e2e_smoke.py)): drives the real glasses and phone together and reads the phone's logcat (and the glasses' serial log with `--port`). It checks connect and reconnect, the battery report, taps (photo, transfer, distance, answer, speech on the glasses), double and triple tap, the proximity switch, a critical prompt, hold-to-talk, and the health of the whole run: no crash, brownout, underrun, unexpected disconnect, or answer in the wrong language. `--phone-only` uses the app's buttons (glasses on battery). Results go to `e2e-results/<time>/report.md`.
+- **On hardware:** [docs/HARDWARE_TESTS.md](docs/HARDWARE_TESTS.md) (per milestone, with expected output, including the 0.9.1 checks 9.1.1–9.1.8), [docs/TOF_TEST_PROTOCOL.md](docs/TOF_TEST_PROTOCOL.md) (distance accuracy), [docs/PROXIMITY_TEST_TANISH.md](docs/PROXIMITY_TEST_TANISH.md), [docs/READING_TEST_TANISH.md](docs/READING_TEST_TANISH.md) and [docs/STT_SPIKE.md](docs/STT_SPIKE.md) (speech recognition).
 
 ---
 
@@ -212,3 +254,7 @@ esp32-firmware/
 | "Not enough free storage" on import | Free about 3 GB (plus the download itself) |
 | Import says the file is wrong | Re-download; the size must be exactly 2,588,147,712 bytes |
 | Photo "didn't arrive complete" | Wait for the reconnect and try again; turn off Settings → Fast photo transfer to compare |
+| Battery shows "charging" and no percent | Correct on a charger or USB: a charger's voltage would read too high (0.9.0 jumped from 31 % to 78 %). The level comes back once unplugged; right after charging it reads high for a few minutes while the cell settles |
+| Battery: "no plausible reading" | The divider on D2 is missing or loose (Bat+ → 100 kΩ → D2 → 100 kΩ → GND). Serial `bat` shows the pin voltage |
+| Distance sensor sees nothing while on USB or a charger | Seen on the tester's glasses (2026-12-17): on USB power the VL53L0X reported no target, on battery it worked (108–891 mm). The cause isn't known yet; serial `tofraw 15` shows the sensor's status, signal and ambient light. Test on battery |
+| Hindi / Marathi answer replaced by English | Should be rare since 0.9.1 (quoted English print no longer counts against the language). Logcat `SceneDescriber` says why |

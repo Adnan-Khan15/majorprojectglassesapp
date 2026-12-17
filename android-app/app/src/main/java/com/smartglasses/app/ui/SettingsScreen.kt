@@ -102,7 +102,7 @@ fun SettingsScreen() {
     fun send(bytes: ByteArray) = scope.launch { link.sendCommand(bytes) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("Settings", style = MaterialTheme.typography.headlineMedium)
+        ScreenTitle("Settings", "सेटिंग्ज · सेटिंग्स")
 
         Section("Speech") {
             Choice("Speak on", s.speakOn, listOf(SpeakOn.GLASSES to "Glasses", SpeakOn.PHONE to "Phone", SpeakOn.BOTH to "Both"))
