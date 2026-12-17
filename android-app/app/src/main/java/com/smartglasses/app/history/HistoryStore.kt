@@ -43,6 +43,11 @@ data class HistoryItem(
     /** Stage -> ms from the first recorded stage (the latency breakdown). */
     val stages: Map<String, Long>,
     val thumbnail: File?,
+    /** Set for a read-out: "medicine", "prescription", "text"... Then [ocrText] is the full text. */
+    val readKind: String? = null,
+    val readPhoto: String? = null,
+    /** Every comparison of the two text recognisers on a number (strength, schedule, expiry). */
+    val doseChecks: List<String> = emptyList(),
 ) {
     fun toJson(): JsonObject = JsonObject().apply {
         addProperty("id", id); addProperty("started_at_ms", startedAtMs); addProperty("mode", mode)
@@ -51,6 +56,8 @@ data class HistoryItem(
         addProperty("engine", engine); addProperty("stt", stt); addProperty("ocr_text", ocrText)
         addProperty("model_raw", modelRaw); addProperty("distance_mm", distanceMm); addProperty("tof_flags", tofFlags)
         addProperty("tof_valid", tofValid); addProperty("tof_samples", tofSamples); addProperty("tof_spread_mm", tofSpreadMm)
+        addProperty("read_kind", readKind); addProperty("read_photo", readPhoto)
+        add("dose_checks", JsonArray().apply { doseChecks.forEach { add(it) } })
         add("stages_ms", JsonObject().apply { stages.forEach { (k, v) -> addProperty(k, v) } })
     }
 
@@ -66,6 +73,8 @@ data class HistoryItem(
                 tofSamples = r.tof?.sampleCount, tofSpreadMm = r.tof?.spreadMm,
                 stages = Stage.entries.mapNotNull { s -> t.at(s)?.let { s.column to (it - (t0 ?: it)) } }.toMap(),
                 thumbnail = thumb,
+                readKind = r.reading?.kind?.name?.lowercase(), readPhoto = r.reading?.photo,
+                doseChecks = r.reading?.checks.orEmpty().map { it.toString() },
             )
         }
 
@@ -80,18 +89,20 @@ data class HistoryItem(
                 tofValid = i("tof_valid"), tofSamples = i("tof_samples"), tofSpreadMm = i("tof_spread_mm"),
                 stages = o.getAsJsonObject("stages_ms")?.entrySet()?.associate { it.key to it.value.asLong }.orEmpty(),
                 thumbnail = thumb,
+                readKind = s("read_kind"), readPhoto = s("read_photo"),
+                doseChecks = o.get("dose_checks")?.takeIf { it.isJsonArray }?.asJsonArray?.map { it.asString }.orEmpty(),
             )
         }
 
         val CSV_COLUMNS = listOf("id", "started_at_ms", "mode", "source", "question_via", "heard", "answer", "outcome",
-            "error", "engine", "stt", "distance_mm", "tof_flags", "tof_valid", "tof_samples", "tof_spread_mm") +
+            "error", "engine", "stt", "distance_mm", "tof_flags", "tof_valid", "tof_samples", "tof_spread_mm", "read_kind", "read_photo", "dose_checks") +
             Stage.entries.map { it.column + "_ms" }
 
         fun toCsv(items: List<HistoryItem>): String = buildString {
             append(CSV_COLUMNS.joinToString(",")).append('\n')
             for (h in items) {
                 val cells = listOf(h.id, h.startedAtMs, h.mode, h.source, h.questionVia, h.heard, h.answer, h.outcome,
-                    h.error, h.engine, h.stt, h.distanceMm, h.tofFlags, h.tofValid, h.tofSamples, h.tofSpreadMm) +
+                    h.error, h.engine, h.stt, h.distanceMm, h.tofFlags, h.tofValid, h.tofSamples, h.tofSpreadMm, h.readKind, h.readPhoto, h.doseChecks.joinToString(" | ").ifEmpty { null }) +
                     Stage.entries.map { h.stages[it.column] }
                 append(cells.joinToString(",") { InteractionTimeline.csvEscape(it?.toString() ?: "") }).append('\n')
             }

@@ -16,7 +16,8 @@ constexpr uint16_t FRAME_SAMPLES = 400;      // one AUDIO_DOWN frame = 25 ms
 constexpr uint16_t RING_FRAMES = 80;         // 2 s of speech buffered on the glasses
 constexpr uint16_t PREBUFFER_FRAMES = 16;    // 400 ms collected before playback starts
 
-enum class Earcon : uint8_t { Listening, Thinking, Error, Ready };
+// 0-3 as before (CMD_EARCON); 4-7 proximity mode.
+enum class Earcon : uint8_t { Listening, Thinking, Error, Ready, ProxOn, ProxOff, ProxAlert, SensorFault };
 
 bool begin();
 bool ok();

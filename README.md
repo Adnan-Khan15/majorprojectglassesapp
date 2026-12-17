@@ -89,13 +89,16 @@ The firmware and the app go together: install both from the same release.
 |---|---|---|
 | Push-button | **D0** (GPIO1) to **3V3** | Pressed = HIGH; internal pull-down |
 | Status light | onboard **user LED** (GPIO21) | Lit while a photo is captured and sent |
-| MAX98357A amp | **BCLK → D4** (GPIO5), **LRC → D5** (GPIO6), **DIN → D3** (GPIO4), **VIN → 5V**, GND → GND | 1 W / 8 Ω speaker on the amp's + and − |
+| MAX98357A amp | **BCLK → D4** (GPIO5), **LRC → D5** (GPIO6), **DIN → D3** (GPIO4), **VIN → 5V** (or 3V3, see below), GND → GND | 1 W / 8 Ω speaker on the amp's + and − |
 | VL53L0X distance sensor | **SDA → D10** (GPIO9), **SCL → D8** (GPIO7), VIN → 3V3, GND → GND | |
+| Battery level (0.9.0) | **Bat+ → 100 kΩ → D2** (GPIO3) **→ 100 kΩ → GND** | Halves the battery voltage for the ADC; draws about 20 µA all the time |
 | Microphone | onboard PDM mic (GPIO42/41) | nothing to wire |
-| Camera | onboard OV2640/OV3660 | mounted upside down; the firmware flips the image |
+| Camera | onboard OV2640/OV3660 (the tester's is an **OV3660**) | mounted turned; the firmware sets flip and mirror for each sensor model (`camera_flip.h`), the phone turns the photo the last 90° |
+
+**The tester's glasses (2026-12-17):** OV3660 camera, 3.7 V 300 mAh Li-Po, battery divider on D2 as above, amp **VIN on 3V3 and GAIN tied to 3V3** (GAIN to VDD = 6 dB in the datasheet, 3 dB less than floating). On battery the XIAO's 5V pin isn't powered, so 3V3 is the supply that works without USB; it is quieter than 5V. The loudness numbers below were worked out for 5V and 9 dB, so on this wiring the speaker gets less than they say (not measured).
 
 - **No microSD card.** GPIO7/8/9 and GPIO21 are also the Sense board's SD-card lines.
-- **Loudness** is capped in software at **50 % of full scale** (volume is a % of that ceiling) to protect the speaker. The amp's **VIN must be on 5V**: on 3V3 it's much quieter. The amp's **GAIN** pin sets the boost (floating 9 dB; to GND 12 dB; via 100 kΩ to GND 15 dB).
+- **Loudness** is capped in software at **50 % of full scale** (volume is a % of that ceiling) to protect the speaker. The app's slider stops at **70 %**, calculated as about 0.8 W into 8 Ω with the amp's default 9 dB gain (not measured); with GAIN tied to GND keep it at 50 %. **Settings → Speech loudness** (normal / loud / extra loud, default loud) raises the average level of speech without raising its peaks. The amp's **VIN on 5V** is the loudest; on 3V3 it's much quieter, but 5V has no power on battery alone. The amp's **GAIN** pin sets the boost (floating 9 dB; to GND 12 dB; via 100 kΩ to GND 15 dB).
 - **Recommended:** 100 µF across the amp's VIN–GND. Speaker current peaks can dip the supply; the app shows a warning if the glasses last restarted from a brownout.
 - Pins are defined in [`include/pins.h`](esp32-firmware/include/pins.h).
 
@@ -107,7 +110,7 @@ The firmware and the app go together: install both from the same release.
 |---|---|
 | **Home** | Status chips: Glasses, AI model, Speech (tap one for details). **Describe what's ahead**, **Hold to ask with phone mic**, **Try with a photo**. The latest result: photo, question, answer, distance quality, **Replay / Stop** |
 | **History** | Every interaction with thumbnail, question and answer. The detail view shows the photo, transcript, distance reading (median, valid samples, spread, flags), latency per stage and the raw model reply. **Export JSON / CSV**, delete |
-| **Settings** | Speak on (glasses / phone / both), volume, loudness ceiling, speech rate, announce status, answer length, units, speech recogniser, hold time, distance region, fast photo transfer, AI model |
+| **Settings** | Speak on (glasses / phone / both), volume, loudness ceiling, microphone gain, speech rate, announce status, answer length, units, speech recogniser, hold time, distance region, fast photo transfer, AI model |
 | **Diagnostics** | Test tones, test sentence, ping; live distance and the **calibration walk-through**; mic level meter and mic test with playback; Bluetooth throughput; latency log export; speech-recognition spike; Bluetooth log |
 
 Built for TalkBack: labelled controls, polite live regions for status and results, targets ≥ 48 dp, status never shown by colour alone, larger type, haptics on connection changes, and (optional) spoken status ("Glasses connected", "AI ready").
@@ -124,7 +127,7 @@ The glasses are a BLE GATT server named `SmartGlasses`, service `6e1a0001-4b7d-4
 | IMAGE_DATA | `…0003…` | glasses → phone | indicate | Photo in ≤ 244 B chunks, each acknowledged (slow path, used for resends) |
 | RESULT_TEXT | `…0004…` | phone → glasses | write | The spoken sentence as text (logged on the serial console) |
 | COMMAND | `…0005…` | phone → glasses | write | Capture, stop playback, volume, tone, capabilities, ping, resend/abort photo, throughput test, settings, mic monitor/test, distance read, earcon |
-| EVENT | `…0006…` | glasses → phone | notify | Button down/up, hold, recording start/stop, photo captured, **distance result**, playback started/done, underrun, **credits**, errors, capabilities, mic level |
+| EVENT | `…0006…` | glasses → phone | notify | Button down/up, hold, recording start/stop, photo captured, **distance result**, playback started/done, underrun, **credits**, errors, capabilities, mic level, **battery** (0.9.0: mV, %, low / charging flags; every 5 min, at once when it becomes low or a charger goes in or out, and on `CMD_BATTERY_READ`) |
 | AUDIO_UP | `…0007…` | glasses → phone | notify | 8-byte header (stream, flags, sequence, ADPCM state) + data: question audio (stream 1), mic test (4), **fast photo chunks** (5), throughput test (3) |
 | AUDIO_DOWN | `…0008…` | phone → glasses | write without response | Spoken answer (stream 2): 25 ms IMA ADPCM frames, sent only within the glasses' credits |
 
@@ -155,6 +158,8 @@ python3 ../scripts/make_arduino_sketch.py   # regenerate the Arduino IDE sketch 
 python3 -m unittest discover -s scripts/tests
 scripts/latency_report.py latency.csv [--mode tap|question]   # p50/p90 per stage (Diagnostics → Export)
 scripts/wer.py results.csv references.csv                      # speech-recognition spike scoring
+python3 scripts/e2e_smoke.py --port /dev/ttyACM0               # end-to-end smoke test: glasses on USB + phone on adb
+python3 scripts/e2e_smoke.py --phone-only                       # the same from the phone's buttons (glasses on battery)
 ```
 
 ### Code map
@@ -164,7 +169,7 @@ android-app/app/src/main/java/com/smartglasses/app/
 ├── GlassesApp.kt          process-wide wiring: link, model, speech, session, history
 ├── ai/        ModelStore (import/verify) · GemmaVision (LiteRT-LM, vision + audio) · SceneDescriber
 │              AnswerComposer (distance + safety rules) · TofCalibration · MlKitVision
-├── assistant/ AssistantSession (the one pipeline) · StateAnnouncer
+├── assistant/ AssistantSession (the one pipeline) · StateAnnouncer · BatteryMonitor + BatteryTracker
 ├── audio/     ImaAdpcm · Wav · Resampler · SpeechFramer + CreditWindow · PcmPlayer
 ├── ble/       GlassesLink · GlassesBleManager · Frames · ImageAssembler · ThroughputTest
 ├── speech/    SpeechOutput (glasses/phone/both) · GlassesSpeaker (credit-paced stream) · TtsEngine
@@ -174,20 +179,20 @@ android-app/app/src/main/java/com/smartglasses/app/
 
 esp32-firmware/
 ├── include/   pins.h · glasses_protocol.h
-├── lib/glasses_core/  ima_adpcm · crc32 · tof_filter · glasses_frames   (pure C, host-tested)
+├── lib/glasses_core/  ima_adpcm · crc32 · tof_filter · glasses_frames · battery   (pure C, host-tested)
 └── src/       main (button state machine, capture) · ble_link · camera · tof · speaker · mic
-               · console (serial test commands) · settings (NVS) · throughput
+               · console (serial test commands) · settings (NVS) · throughput · battery_adc
 ```
 
 ### Serial console (115200 baud)
 
-`p` tap · `h` 2 s hold-to-talk · `caps` · `tone 1000 500` · `vol 100` · `ceil 50` · `mic 3` (level meter) · `tof 10` · `set hold|tofn|tofb|micgain <v>` · `?`
+`p` tap · `h` 2 s hold-to-talk · `big` (one high-res photo) · `cam` (sensor model, photo size, flip / mirror) · `bat` (battery: pin and battery mV, %, flags) · `tofraw 5` (raw distance readings with the sensor's status, signal, ambient light) · `caps` · `tone 1000 500` · `vol 100` · `ceil 50` · `mic 3` (level meter) · `tof 10` · `set hold|tofn|tofb|micgain <v>` · `?`
 
 ---
 
 ## Testing
 
-- **Automated** (computer only): 64 Android unit tests, 10 firmware native tests and 4 Python tests. They cover the protocol bytes, ADPCM golden vectors, photo reassembly (including lost chunks and CRC), the model store state machine, the answer composer (distance rules, rounding, units, safety wording, centre rule), the JSON contract, the mic stream, history export, calibration and the scripts.
+- **Automated** (computer only): 222 Android unit tests, 47 firmware native tests and 5 Python tests. They cover the protocol bytes, ADPCM golden vectors, photo reassembly (including lost chunks and CRC), the model store state machine, the answer composer (distance rules, rounding, units, safety wording, centre rule), the JSON contract, the mic stream, history export, calibration and the scripts.
 - **On hardware:** [docs/HARDWARE_TESTS.md](docs/HARDWARE_TESTS.md) (per milestone, with expected output), [docs/TOF_TEST_PROTOCOL.md](docs/TOF_TEST_PROTOCOL.md) (distance accuracy) and [docs/STT_SPIKE.md](docs/STT_SPIKE.md) (speech recognition).
 
 ---
@@ -198,9 +203,11 @@ esp32-firmware/
 |---|---|
 | Stuck on "Looking…" | Serial should show `advertising started … ok`. Make sure nothing else (e.g. nRF Connect) is connected to the glasses |
 | Speaker very quiet | Settings → volume 100 %. Check the amp's VIN is on **5V** and how GAIN is wired. Try the ceiling at 70 % (Diagnostics tones) and listen for distortion |
+| Photos are mirrored or upside down | Serial `cam` shows the sensor and its flips. `cam 0 1` (vflip, hmirror) tries another setting until the next restart; the right one belongs in `camera_flip.h` |
+| No Marathi (or Hindi) voice | Install "Speech Services by Google" and download the voice in its settings. The app uses it by itself if the phone's own engine has no offline voice. Diagnostics → Voices and recognition languages shows what was found |
 | Glasses restart while speaking | Brownout: lower the ceiling, add 100 µF at the amp, use a stronger supply |
 | "I couldn't get a reliable distance" | The VL53L0X reads about 5 cm – 1.2 m, straight ahead, and struggles with dark or shiny surfaces. Diagnostics → live reading |
-| "I didn't catch that" | Speak after the rising beep; check Diagnostics → mic level; raise `set micgain` on the serial console |
+| "I didn't catch that" | Speak after the rising beep; check Diagnostics → mic level; raise Settings → Glasses microphone gain |
 | Questions don't work | They need Gemma: AI model chip must say Ready. If logcat says `audio input NOT available`, set Settings → Speech recogniser → Android on-device |
 | "Not enough free storage" on import | Free about 3 GB (plus the download itself) |
 | Import says the file is wrong | Re-download; the size must be exactly 2,588,147,712 bytes |

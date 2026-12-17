@@ -35,6 +35,10 @@ class HistoryAndCalibrationTest {
         val h = item("abc")
         val back = HistoryItem.fromJson(h.toJson(), null)
         assertEquals(h, back)
+        val read = item("r").copy(readKind = "medicine", readPhoto = "1200x1600 (high-res)", ocrText = "Crocin\n500 mg",
+            doseChecks = listOf("strength: \"25 mg\" (0.90) vs \"2.5 mg\" (0.80): DISAGREE, not spoken"))
+        assertEquals(read, HistoryItem.fromJson(read.toJson(), null))
+        assertTrue(HistoryItem.toCsv(listOf(read)).contains("DISAGREE"))
         val csv = HistoryItem.toCsv(listOf(h)).lines()
         assertEquals(HistoryItem.CSV_COLUMNS.joinToString(","), csv[0])
         assertTrue(csv[1].startsWith("abc,1000,question,glasses,glasses mic,where are my keys,\"I can see your keys, about 40 centimetres\",ok"))

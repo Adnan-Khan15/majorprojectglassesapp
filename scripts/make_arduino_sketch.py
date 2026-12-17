@@ -58,8 +58,9 @@ def plan():
     files = {}
 
     def add(rel, out_name):
-        with open(os.path.join(FW, rel)) as f:
-            files[out_name] = (rel, BANNER.format(src=rel) + f.read())
+        # UTF-8 and forward slashes, so the sketch is byte-identical on Windows and macOS/Linux.
+        with open(os.path.join(FW, rel), encoding="utf-8") as f:
+            files[out_name] = (rel, BANNER.format(src=rel.replace(os.sep, "/")) + f.read())
 
     for d, exts in (("src", (".cpp", ".h")), ("include", (".h",)), (os.path.join("lib", "glasses_core", "src"), (".c", ".h"))):
         for name in sorted(os.listdir(os.path.join(FW, d))):
@@ -79,7 +80,7 @@ def main():
     want = plan()
     have = set(os.listdir(OUT)) if os.path.isdir(OUT) else set()
     stale = [n for n, (_, text) in want.items()
-             if not os.path.exists(os.path.join(OUT, n)) or open(os.path.join(OUT, n)).read() != text]
+             if not os.path.exists(os.path.join(OUT, n)) or open(os.path.join(OUT, n), encoding="utf-8").read() != text]
     extra = sorted(have - set(want))
     if check:
         if stale or extra:
@@ -95,7 +96,7 @@ def main():
     for n in extra:
         os.remove(os.path.join(OUT, n))
     for n, (_, text) in want.items():
-        with open(os.path.join(OUT, n), "w") as f:
+        with open(os.path.join(OUT, n), "w", encoding="utf-8", newline="\n") as f:  # LF on every OS
             f.write(text)
     print(f"wrote {len(want)} files to {os.path.relpath(OUT, ROOT)}")
 

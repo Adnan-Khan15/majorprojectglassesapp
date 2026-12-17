@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -112,14 +113,14 @@ private fun HistoryRow(h: HistoryItem, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 72.dp).clip(RoundedCornerShape(12.dp))
             .clickable(role = Role.Button, onClick = onClick)
-            .semantics(mergeDescendants = true) { contentDescription = "${TIME.format(Date(h.startedAtMs))}. ${h.heard?.let { "You asked $it. " } ?: ""}${h.answer ?: h.error ?: h.outcome}" }
+            .semantics(mergeDescendants = true) { contentDescription = "${TIME.format(Date(h.startedAtMs))}. ${h.readKind?.let { "Read, ${kindName(it)}. " } ?: ""}${h.heard?.let { "You asked $it. " } ?: ""}${h.answer ?: h.error ?: h.outcome}" }
             .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Thumb(h, 64)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(TIME.format(Date(h.startedAtMs)) + " · " + h.mode.replace('_', ' '), style = MaterialTheme.typography.labelMedium)
+            Text(TIME.format(Date(h.startedAtMs)) + " · " + (h.readKind?.let { "read: ${kindName(it)}" } ?: h.mode.replace('_', ' ')), style = MaterialTheme.typography.labelMedium)
             h.heard?.takeIf { it.isNotBlank() }?.let { Text("“$it”", style = MaterialTheme.typography.bodyMedium, maxLines = 1) }
             Text(h.answer ?: (h.error ?: h.outcome), style = MaterialTheme.typography.bodyLarge, maxLines = 2,
                 color = if (h.outcome == "ok") MaterialTheme.colorScheme.onSurface else StatusColors.bad)
@@ -139,7 +140,15 @@ private fun HistoryDetail(h: HistoryItem, onBack: () -> Unit, onDelete: () -> Un
             Text("Answer: ${h.answer ?: "-"}", style = MaterialTheme.typography.titleMedium)
             Text("Outcome: ${h.outcome}" + (h.error?.let { " · $it" } ?: ""))
             Text("Engine: ${h.engine ?: "-"}")
-            h.ocrText?.takeIf { it.isNotBlank() }?.let { Text("Text read (OCR): $it") }
+            if (h.readKind == null) h.ocrText?.takeIf { it.isNotBlank() }?.let { Text("Text read (OCR): $it") }
+        }
+        if (h.readKind != null) {
+            Section("Full text (${kindName(h.readKind)}, photo ${h.readPhoto ?: "-"})") {
+                SelectionContainer { Text(h.ocrText?.takeIf { it.isNotBlank() } ?: "No text was found.", style = MaterialTheme.typography.bodyLarge) }
+            }
+            if (h.doseChecks.isNotEmpty()) Section("Number checks (both text recognisers)") {
+                h.doseChecks.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = if ("DISAGREE" in it) StatusColors.bad else MaterialTheme.colorScheme.onSurface) }
+            }
         }
         Section("Distance reading") {
             if (h.distanceMm == null) Text("No distance sensor behind this photo.")
@@ -160,6 +169,8 @@ private fun HistoryDetail(h: HistoryItem, onBack: () -> Unit, onDelete: () -> Un
         OutlinedButton(onClick = onDelete) { Text("Delete this item") }
     }
 }
+
+private fun kindName(k: String) = when (k) { "none" -> "a few words"; "text" -> "printed text"; else -> k }
 
 fun tofFlagsText(f: Int) = buildList {
     if (f and 1 != 0) add("valid")

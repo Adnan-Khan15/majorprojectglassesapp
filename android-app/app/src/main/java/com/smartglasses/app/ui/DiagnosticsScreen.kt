@@ -41,6 +41,8 @@ import com.smartglasses.app.ble.GlassesLink
 import com.smartglasses.app.ble.ThroughputTest
 import com.smartglasses.app.ble.TofReading
 import com.smartglasses.app.glassesApp
+import com.smartglasses.app.lang.Lang
+import com.smartglasses.app.lang.Utterance
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -69,6 +71,9 @@ fun DiagnosticsScreen() {
         Text("Tester tools. Each matches a test in docs/HARDWARE_TESTS.md.", style = MaterialTheme.typography.bodyMedium)
         GlassesTools()
         TofTools()
+        ProximityDiagnostics()
+        ReadingDiagnostics()
+        LanguageDiagnostics()
         MicTools()
         LinkTools()
         LatencyTools()
@@ -93,7 +98,7 @@ private fun GlassesTools() {
             }
             OutlinedButton(onClick = {
                 scope.launch {
-                    val r = app.speech.say("This is a test of the glasses speaker. A blue pen with Pentel written on it, about thirty five centimetres.")
+                    val r = app.speech.say(Utterance("This is a test of the glasses speaker. A blue pen with Pentel written on it, about thirty five centimetres.", Lang.EN))
                     result = "Spoken on ${r.where}" + (r.startedAfterMs?.let { ", audio after $it ms" } ?: "") + (r.error?.let { " · $it" } ?: "")
                 }
             }) { Text("Speak test sentence") }
@@ -197,7 +202,7 @@ private fun MicTools() {
         level?.let { l ->
             Text("rms %.1f dBFS · peak %.1f dBFS".format(l.rmsDbfs, l.peakDbfs))
             LinearProgressIndicator(progress = { ((l.rmsDbfs + 60f) / 60f).coerceIn(0f, 1f) }, Modifier.fillMaxWidth())
-            if (l.peakDbfs > -1f) Text("Clipping: lower the mic gain (serial: set micgain)", color = StatusColors.bad)
+            if (l.peakDbfs > -1f) Text("Clipping: lower the microphone gain in Settings", color = StatusColors.bad)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = {

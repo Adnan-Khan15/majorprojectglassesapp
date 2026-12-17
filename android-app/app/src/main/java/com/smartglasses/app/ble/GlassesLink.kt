@@ -14,6 +14,7 @@ import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import com.smartglasses.app.speech.SpeechLink
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -52,10 +53,10 @@ data class LogLine(val time: String, val text: String)
  * scan -> connect -> wait for disconnect -> back off -> repeat.
  */
 @SuppressLint("MissingPermission") // only started after permissions are granted
-class GlassesLink(private val context: Context, private val scope: CoroutineScope) {
+class GlassesLink(private val context: Context, private val scope: CoroutineScope) : SpeechLink {
 
     private val _state = MutableStateFlow<LinkState>(LinkState.Idle)
-    val state: StateFlow<LinkState> = _state.asStateFlow()
+    override val state: StateFlow<LinkState> = _state.asStateFlow()
 
     private fun setState(s: LinkState) {
         // Countdown ticks would flood the log; record only the first tick of each wait.
@@ -73,7 +74,7 @@ class GlassesLink(private val context: Context, private val scope: CoroutineScop
 
     private val _events = MutableSharedFlow<GlassesEvent>(extraBufferCapacity = 256)
     /** Protocol v2 events (button, ToF, playback, credits, errors, ...). */
-    val events: SharedFlow<GlassesEvent> = _events.asSharedFlow()
+    override val events: SharedFlow<GlassesEvent> = _events.asSharedFlow()
 
     private val _audioUp = MutableSharedFlow<ByteArray>(extraBufferCapacity = 2048)
     /** Raw AUDIO_UP frames (mic audio, throughput test payload). */
@@ -81,7 +82,7 @@ class GlassesLink(private val context: Context, private val scope: CoroutineScop
 
     private val _caps = MutableStateFlow<Frames.Caps?>(null)
     /** What the connected glasses can do (null until the v2 handshake answers, or v1 firmware). */
-    val caps: StateFlow<Frames.Caps?> = _caps.asStateFlow()
+    override val caps: StateFlow<Frames.Caps?> = _caps.asStateFlow()
 
     /** ToF results by image id: the board sends them after the image (protocol v2). */
     private val tofWaiters = java.util.concurrent.ConcurrentHashMap<Int, kotlinx.coroutines.CompletableDeferred<TofReading>>()
@@ -228,12 +229,16 @@ class GlassesLink(private val context: Context, private val scope: CoroutineScop
         val e = Frames.parseEvent(bytes) ?: return log("Malformed EVENT (${bytes.size} bytes)")
         when (e) {
             is GlassesEvent.CapsEvent -> {
+                val prev = _caps.value
                 _caps.value = e.caps
+                val first = !configured
                 if (!configured) {
                     configured = true
                     onFirstCaps?.let { hook -> scope.launch { hook(e.caps) } }
                 }
-                log("Glasses firmware ${e.caps.firmware}, protocol v${e.caps.protocol}: camera=${e.caps.hasCamera} " +
+                // Each setting sent on connecting is answered with CAPS: log the hardware once, not six times.
+                val same = prev != null && prev.firmware == e.caps.firmware && prev.features == e.caps.features && prev.resetReason == e.caps.resetReason
+                if (first || !same) log("Glasses firmware ${e.caps.firmware}, protocol v${e.caps.protocol}: camera=${e.caps.hasCamera} " +
                     "ToF=${e.caps.hasTof} speaker=${e.caps.hasSpeaker} mic=${e.caps.hasMic}, reset reason ${e.caps.resetReason}" +
                     if (e.caps.brownoutReset) " (BROWNOUT)" else "")
             }
@@ -243,6 +248,11 @@ class GlassesLink(private val context: Context, private val scope: CoroutineScop
                 tofWaiters.getOrPut(e.imageId) { kotlinx.coroutines.CompletableDeferred() }.complete(e.reading)
             }
             is GlassesEvent.Error -> log("← Glasses error ${e.code}: ${e.text}")
+            is GlassesEvent.Battery -> log("← Battery: " + when {
+                e.charging -> "charging (${e.millivolts} mV while charging)"
+                e.percent == null -> "unknown (no plausible voltage on D2)"
+                else -> "${e.percent} % (${e.millivolts} mV)${if (e.low) ", LOW" else ""}"
+            })
             is GlassesEvent.PhotoCaptured -> log("← Photo ${e.imageId} captured: ${e.size} bytes, ${e.pressToCaptureMs} ms after press" +
                 if (e.rejectedFirstLen > 0) " (first frame was only ${e.rejectedFirstLen} bytes, retried)" else "")
             is GlassesEvent.ImageAborted -> emitAll(assembler.abort("glasses aborted the photo"))
@@ -282,7 +292,7 @@ class GlassesLink(private val context: Context, private val scope: CoroutineScop
     val isV2: Boolean get() = manager?.hasV2 == true
 
     /** Sends a COMMAND (protocol v2). False if not connected, v1 firmware, or the write failed. */
-    suspend fun sendCommand(bytes: ByteArray): Boolean {
+    override suspend fun sendCommand(bytes: ByteArray): Boolean {
         val mgr = manager ?: return false
         if (!mgr.hasV2) return false
         return try {
@@ -295,7 +305,7 @@ class GlassesLink(private val context: Context, private val scope: CoroutineScop
     }
 
     /** Writes one AUDIO_DOWN frame (write without response). */
-    suspend fun writeAudioFrame(frame: ByteArray): Boolean {
+    override suspend fun writeAudioFrame(frame: ByteArray): Boolean {
         val mgr = manager ?: return false
         return try { mgr.writeAudioDown(frame); true } catch (e: Exception) { false }
     }

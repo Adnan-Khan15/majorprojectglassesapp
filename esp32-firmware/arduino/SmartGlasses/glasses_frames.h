@@ -26,6 +26,8 @@ extern "C" {
 #define IMG_FLAG_RETRIED  0x02   // first frame was suspiciously small; this is the retry
 #define IMG_FLAG_RESEND   0x04   // resent after RESEND_IMAGE
 #define IMG_FLAG_NOTIFY   0x08   // chunks follow as AUDIO_UP notifications, stream STREAM_IMAGE (not IMAGE_DATA)
+#define IMG_FLAG_PROXIMITY 0x10  // SHOW photo answering a critical proximity prompt (described like a tap)
+#define IMG_FLAG_HIRES 0x20      // the high-res photo asked for with CMD_CAPTURE_HIRES (continues the same interaction)
 typedef struct {
     uint8_t version;   // 2
     uint8_t flags;
@@ -46,6 +48,8 @@ typedef struct {
 #define STREAM_THROUGHPUT 3   // either way: test payload
 #define STREAM_MIC_TEST   4   // up: Diagnostics record-and-play-back
 #define STREAM_IMAGE      5   // up: photo chunks in fast (notify) mode, codec RAW
+#define STREAM_PROX_ANSWER 6  // up: mic audio of a critical prompt's listen window ("yes" / "no")
+#define STREAM_MENU 7         // up: mic audio of the language menu's listen window
 typedef struct {
     uint8_t stream;
     uint8_t flags;
@@ -75,15 +79,42 @@ enum {
     EVT_THROUGHPUT_RESULT = 0x0F,// u8 dir (0 up, 1 down), u32 bytes, u16 frames, u16 missing, u32 duration_ms, u16 retries
     EVT_MIC_LEVEL = 0x10,        // i16 rms (dBFS x100), i16 peak (dBFS x100)
     EVT_IMAGE_ABORTED = 0x11,    // u16 image_id, u8 reason (0 phone abort, 1 link error)
+    // Proximity mode (FEAT_PROXIMITY):
+    EVT_PROX_STATE = 0x12,       // u8 on, u8 source (PROX_SRC_*)
+    EVT_PROX_ALERT = 0x13,       // u8 phase (PROX_ALERT_*), u16 filtered distance mm
+    EVT_TOF_FAULT = 0x14,        // u8 state (1 fault, 0 recovered), u16 consecutive failures, u16 re-inits so far
+    EVT_PROX_ZONE = 0x15,        // u8 zone (0 clear .. 4 critical), u16 filtered mm (8190 = no target), i16 closing speed mm/s
+    // Language menu (FEAT_MENU):
+    EVT_MENU = 0x16,             // u8 phase (MENU_PHASE_*), u8 value
+    // Battery (FEAT_BATTERY): every 5 min while connected, at once when it becomes low, and after CMD_BATTERY_READ.
+    EVT_BATTERY = 0x17,          // u16 battery mV (0 = unknown), u8 percent (0xFF = unknown or charging), u8 flags (BAT_FLAG_* in battery.h: 1 low, 2 unknown, 4 charging)
 };
+#define PROX_SRC_BOOT 0
+#define PROX_SRC_TRIPLE_TAP 1
+#define PROX_SRC_PHONE 2
+#define PROX_SRC_CONSOLE 3
+// Alert phases: 0 = prompt raised (alert tone played), others = how it ended (same numbers as
+// prox_choice_t). 2 (double tap) and 3 (timeout) were sent by firmware 0.7.0 only; don't reuse them.
+// While the mic listens: EVT_RECORD_START / EVT_RECORD_STOP with STREAM_PROX_ANSWER.
+#define PROX_ALERT_PROMPT 0
+#define PROX_ALERT_SHOW 1
+#define PROX_ALERT_CANCELLED 4
+#define PROX_ALERT_IGNORED_VOICE 5   // said no
+#define PROX_ALERT_NO_ANSWER 6       // silence, nothing recognised, or recognition failed
+#define MENU_PHASE_OPEN 0    // the button now selects; value 0
+#define MENU_PHASE_TAPS 1    // value = 1, 2 or 3 taps
+#define MENU_PHASE_ENDED 2   // value = menu_end_t (1 phone, 2 timeout, 4 critical alert)
 #define TOF_LIVE_IMAGE_ID 0xFFFF
 #define MODE_TAP 0
 #define MODE_QUESTION 1
 #define MODE_PHONE 2
+#define MODE_PROXIMITY 3   // SHOW (said yes, or a tap) during a critical prompt
+#define MODE_HIRES 4       // EVT_PHOTO_CAPTURED only: the photo for CMD_CAPTURE_HIRES
 
 // Error codes (EVT_ERROR)
 enum {
     ERR_CAMERA = 1, ERR_NOT_SUBSCRIBED = 2, ERR_BUSY = 3, ERR_MIC = 4, ERR_SPEAKER = 5, ERR_BAD_COMMAND = 6,
+    ERR_BAD_VALUE = 7,
 };
 
 // ---- commands (COMMAND) ----
@@ -103,14 +134,41 @@ enum {
     CMD_TOF_READ = 0x0D,         // u8 samples
     CMD_EARCON = 0x0E,           // u8 earcon (0 listening, 1 thinking, 2 error, 3 ready)
     CMD_MIC_TEST = 0x0F,         // u8 seconds: record and stream on STREAM_MIC_TEST
+    CMD_PROXIMITY = 0x10,        // u8: 0 off, 1 on, 2 query. Answered with EVT_PROX_STATE
+    CMD_PROX_CONFIG = 0x11,      // prox_wire_t (PROX_CONFIG_LEN bytes), applied all at once or rejected (ERR_BAD_VALUE)
+    // Critical prompt (FEAT_PROX_VOICE):
+    CMD_PROX_ASKED = 0x12,       // -: the spoken question has finished (on the glasses or the phone); open the mic
+    CMD_PROX_ANSWER = 0x13,      // u8: 0 nothing recognised, 1 yes, 2 no (prox_answer_t)
+    // Reading (FEAT_HIRES): one photo at the largest size that works, then back to VGA. Comes with
+    // IMG_FLAG_HIRES and no ToF event. ERR_BUSY (button in use) or ERR_CAMERA if it can't be taken.
+    CMD_CAPTURE_HIRES = 0x14,    // -
+    // Language menu (FEAT_MENU):
+    CMD_MENU = 0x15,             // u8 on, u8 timeout_s (1-120). Answered with EVT_MENU
+    CMD_MENU_LISTEN = 0x16,      // u8 seconds (1-8): open the mic once the speaker is silent (STREAM_MENU)
+    // Battery (FEAT_BATTERY):
+    CMD_BATTERY_READ = 0x17,     // -: answered with EVT_BATTERY (the phone asks once per connection)
 };
 enum {
     PARAM_HOLD_MS = 1, PARAM_TOF_SAMPLES = 2, PARAM_MIC_GAIN_X10 = 3, PARAM_CEILING = 4,
     PARAM_DATA_LEN = 5,     // LL data length request (experiments, not saved)
     PARAM_IMAGE_MODE = 6,   // 0 = indications on IMAGE_DATA (default), 1 = notifications on AUDIO_UP stream 5
+    PARAM_TAP_GAP_MS = 7,   // multi-tap window, 200-800 ms (default 400)
 };
 
+// ---- proximity settings (CMD_PROX_CONFIG payload) ----
+#define PROX_CONFIG_LEN 16
+typedef struct {
+    uint16_t slow_mm, medium_mm, fast_mm, critical_mm, hyst_mm;
+    uint8_t debounce_n;
+    uint8_t cooldown_s;
+    uint16_t approach_mm_s;   // 0 = no approach escalation
+    uint8_t listen_s;         // yes / no listen window, 2-8 s (firmware 0.7.0: decision window)
+    uint8_t budget_ms;        // fast ranging timing budget
+} prox_wire_t;
+
 // ---- capabilities (EVT_CAPS payload) ----
+// Byte 24 (reserved, always 0 before firmware 0.7.0) = proximity mode on. Only meaningful
+// with FEAT_PROXIMITY.
 #define CAPS_LEN 25
 #define FEAT_CAMERA 0x01
 #define FEAT_TOF    0x02
@@ -120,6 +178,11 @@ enum {
 #define FEAT_IMG_NOTIFY 0x20     // supports PARAM_IMAGE_MODE = 1
 #define FEAT_SPEECH_STREAM 0x40  // plays STREAM_SPEECH audio from AUDIO_DOWN with credits
 #define FEAT_HOLD_TO_TALK 0x80   // tap/hold button + STREAM_QUESTION mic audio
+#define FEAT_PROXIMITY 0x100     // proximity beeper: CMD_PROXIMITY / CMD_PROX_CONFIG, EVT_PROX_* / EVT_TOF_FAULT
+#define FEAT_PROX_VOICE 0x200    // critical prompt listens for yes / no: STREAM_PROX_ANSWER, CMD_PROX_ASKED / CMD_PROX_ANSWER
+#define FEAT_HIRES 0x400         // CMD_CAPTURE_HIRES
+#define FEAT_MENU 0x800          // CMD_MENU / CMD_MENU_LISTEN, EVT_MENU, STREAM_MENU
+#define FEAT_BATTERY 0x1000      // CMD_BATTERY_READ, EVT_BATTERY
 #define TOF_TYPE_NONE 0
 #define TOF_TYPE_VL53L0X 1
 typedef struct {
@@ -137,6 +200,7 @@ typedef struct {
     uint16_t ring_frames;
     uint16_t prebuffer_frames;
     uint8_t tof_samples;
+    uint8_t prox_on;
 } caps_t;
 
 // ---- little-endian helpers ----
@@ -149,6 +213,8 @@ size_t img_header_pack(const img_header_t* h, uint8_t* out);           // return
 size_t audio_header_pack(const audio_header_t* h, uint8_t* out);       // returns AUDIO_HDR_LEN
 int audio_header_unpack(const uint8_t* in, size_t len, audio_header_t* h);  // 0 ok, -1 short
 size_t caps_pack(const caps_t* c, uint8_t* out);                       // returns CAPS_LEN
+size_t prox_wire_pack(const prox_wire_t* w, uint8_t* out);             // returns PROX_CONFIG_LEN
+int prox_wire_unpack(const uint8_t* in, size_t len, prox_wire_t* w);   // 0 ok, -1 short
 /** Writes the 5-byte event prefix; returns EVT_PREFIX_LEN. */
 size_t evt_prefix(uint8_t* out, uint8_t type, uint32_t board_ms);
 

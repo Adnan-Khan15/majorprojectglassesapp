@@ -47,7 +47,7 @@ size_t caps_pack(const caps_t* c, uint8_t* o) {
     put_u16(o + 19, c->ring_frames);
     put_u16(o + 21, c->prebuffer_frames);
     o[23] = c->tof_samples;
-    o[24] = 0;  // reserved
+    o[24] = c->prox_on ? 1 : 0;
     return CAPS_LEN;
 }
 
@@ -55,4 +55,33 @@ size_t evt_prefix(uint8_t* o, uint8_t type, uint32_t board_ms) {
     o[0] = type;
     put_u32(o + 1, board_ms);
     return EVT_PREFIX_LEN;
+}
+
+size_t prox_wire_pack(const prox_wire_t* w, uint8_t* o) {
+    put_u16(o, w->slow_mm);
+    put_u16(o + 2, w->medium_mm);
+    put_u16(o + 4, w->fast_mm);
+    put_u16(o + 6, w->critical_mm);
+    put_u16(o + 8, w->hyst_mm);
+    o[10] = w->debounce_n;
+    o[11] = w->cooldown_s;
+    put_u16(o + 12, w->approach_mm_s);
+    o[14] = w->listen_s;
+    o[15] = w->budget_ms;
+    return PROX_CONFIG_LEN;
+}
+
+int prox_wire_unpack(const uint8_t* in, size_t len, prox_wire_t* w) {
+    if (len < PROX_CONFIG_LEN) return -1;
+    w->slow_mm = get_u16(in);
+    w->medium_mm = get_u16(in + 2);
+    w->fast_mm = get_u16(in + 4);
+    w->critical_mm = get_u16(in + 6);
+    w->hyst_mm = get_u16(in + 8);
+    w->debounce_n = in[10];
+    w->cooldown_s = in[11];
+    w->approach_mm_s = get_u16(in + 12);
+    w->listen_s = in[14];
+    w->budget_ms = in[15];
+    return 0;
 }

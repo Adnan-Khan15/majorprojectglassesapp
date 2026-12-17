@@ -1,5 +1,6 @@
 package com.smartglasses.app.audio
 
+import com.smartglasses.app.settings.SpeechLevel
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -23,27 +24,65 @@ import kotlin.math.tanh
  *     renders at; then compress (fast attack, slower release): quiet syllables come
  *     up towards loud ones;
  *  3. normalise so nearly all samples reach [TARGET_PEAK] of full scale;
- *  4. soft limiter for the few remaining peaks (no hard clipping, no wrap-around).
- * The glasses then apply their own volume and ceiling to this signal as before.
+ *  4. LOUD and EXTRA_LOUD: raise everything further and pull the peaks back down with a look-ahead
+ *     limiter, which turns the gain down around a peak instead of cutting it off, so it distorts less;
+ *  5. soft limiter for the few remaining peaks (no hard clipping, no wrap-around).
+ * From level to level only the average rises: the peaks stay within full scale. The glasses then apply
+ * their own volume and ceiling to this signal as before.
  */
 object SpeechLoudness {
     private const val HPF_HZ = 300.0
-    private const val THRESHOLD = 0.1         // compressor threshold (-20 dBFS, after pre-normalising)
-    private const val RATIO = 3.0
-    private const val ATTACK_MS = 5.0
-    private const val RELEASE_MS = 80.0
     private const val TARGET_PEAK = 0.85      // ~ -1.4 dBFS for the 99.5th-percentile sample
     private const val MAX_GAIN = 16.0         // +24 dB at most (don't blow up near-silence)
-    private const val KNEE = 0.8              // soft limiter starts here
+    private const val LOOKAHEAD_MS = 1.0
 
-    fun process(input: ShortArray, rate: Int = 16000): ShortArray {
+    /** Compressor ([threshold] applies after pre-normalising), then [driveDb] into the limiter at [limit], then the soft limiter's [knee]. */
+    private class Chain(
+        val threshold: Double, val ratio: Double, val attackMs: Double, val releaseMs: Double, val knee: Double,
+        val driveDb: Double = 0.0, val limit: Double = 1.0, val limitReleaseMs: Double = 0.0,
+    )
+
+    private fun chain(level: SpeechLevel) = when (level) {
+        SpeechLevel.NORMAL -> Chain(0.10, 3.0, 5.0, 80.0, 0.8)
+        SpeechLevel.LOUD -> Chain(0.05, 5.0, 3.0, 50.0, 0.75, driveDb = 6.0, limit = 1.2, limitReleaseMs = 15.0)
+        SpeechLevel.EXTRA_LOUD -> Chain(0.04, 8.0, 2.0, 40.0, 0.65, driveDb = 7.7, limit = 1.45, limitReleaseMs = 10.0)
+    }
+
+    fun process(input: ShortArray, level: SpeechLevel = SpeechLevel.NORMAL, rate: Int = 16000): ShortArray {
         if (input.isEmpty()) return input
+        val c = chain(level)
         val x = DoubleArray(input.size) { input[it] / 32768.0 }
         highPass(x, rate)
         normalise(x)
-        compress(x, rate)
+        compress(x, c, rate)
         normalise(x)
-        return ShortArray(x.size) { (softLimit(x[it]) * 32767).toInt().coerceIn(-32767, 32767).toShort() }
+        if (c.driveDb > 0) {
+            val drive = 10.0.pow(c.driveDb / 20)
+            for (i in x.indices) x[i] *= drive
+            limitPeaks(x, c, rate)
+        }
+        return ShortArray(x.size) { (softLimit(x[it], c.knee) * 32767).toInt().coerceIn(-32767, 32767).toShort() }
+    }
+
+    /** Turns the gain down smoothly before a peak arrives and back up after it, in place. */
+    private fun limitPeaks(x: DoubleArray, c: Chain, rate: Int) {
+        val n = (rate * LOOKAHEAD_MS / 1000).toInt()
+        val need = DoubleArray(x.size) { (c.limit / abs(x[it]).coerceAtLeast(1e-9)).coerceAtMost(1.0) }
+        val rel = exp(-1.0 / (rate * c.limitReleaseMs / 1000))
+        val gain = DoubleArray(x.size)
+        var g = 1.0
+        for (i in x.indices) {
+            var m = 1.0
+            for (k in maxOf(0, i - n)..minOf(x.lastIndex, i + n)) if (need[k] < m) m = need[k]
+            g = if (m < g) m else rel * g + (1 - rel) * m
+            gain[i] = g
+        }
+        // Averaged over the same window, so the gain never jumps.
+        for (i in x.indices) {
+            var sum = 0.0
+            for (k in -n..n) sum += gain[(i + k).coerceIn(gain.indices)]
+            x[i] *= sum / (2 * n + 1)
+        }
     }
 
     /** 2nd-order Butterworth high-pass (RBJ biquad), in place. */
@@ -66,14 +105,14 @@ object SpeechLoudness {
     }
 
     /** Feed-forward peak compressor, in place. */
-    private fun compress(x: DoubleArray, rate: Int) {
-        val att = exp(-1.0 / (rate * ATTACK_MS / 1000))
-        val rel = exp(-1.0 / (rate * RELEASE_MS / 1000))
+    private fun compress(x: DoubleArray, c: Chain, rate: Int) {
+        val att = exp(-1.0 / (rate * c.attackMs / 1000))
+        val rel = exp(-1.0 / (rate * c.releaseMs / 1000))
         var env = 0.0
         for (i in x.indices) {
             val a = abs(x[i])
             env = if (a > env) att * env + (1 - att) * a else rel * env + (1 - rel) * a
-            if (env > THRESHOLD) x[i] *= (THRESHOLD / env).pow(1 - 1 / RATIO)
+            if (env > c.threshold) x[i] *= (c.threshold / env).pow(1 - 1 / c.ratio)
         }
     }
 
@@ -86,12 +125,12 @@ object SpeechLoudness {
         for (i in x.indices) x[i] *= gain
     }
 
-    /** Linear below KNEE, then a tanh curve that approaches (never exceeds) full scale. */
-    fun softLimit(v: Double): Double {
+    /** Linear below [knee], then a tanh curve that approaches (never exceeds) full scale. */
+    fun softLimit(v: Double, knee: Double = 0.8): Double {
         val a = abs(v)
-        if (a <= KNEE) return v
-        val over = (a - KNEE) / (1 - KNEE)
-        val out = KNEE + (1 - KNEE) * tanh(over)
+        if (a <= knee) return v
+        val over = (a - knee) / (1 - knee)
+        val out = knee + (1 - knee) * tanh(over)
         return if (v < 0) -out else out
     }
 
