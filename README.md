@@ -18,7 +18,7 @@ This is a BE major project with two parts:
 | [`android-app/`](android-app) | Android app (Kotlin, Jetpack Compose): Bluetooth link, on-device AI, speech, UI |
 | [`esp32-firmware/`](esp32-firmware) | Firmware for the Seeed XIAO ESP32S3 Sense on the glasses (PlatformIO / Arduino) |
 
-**Status:** app and firmware **0.9.1** on the `tanish` branch (release [`v0.9.1-tanish`](../../releases/tag/v0.9.1-tanish)). Run on the real glasses: the link, tap with distance, throughput, hold-to-talk, the critical proximity prompt answered by voice, Marathi answers with distances, and battery and charging reports. Everything else that touches the hardware is **implemented, awaiting hardware verification**: text reading, the full proximity test list, the 0.9.1 battery fixes and the distance sensor on USB power (see [Troubleshooting](#troubleshooting)). Details: [docs/PROGRESS.md](docs/PROGRESS.md).
+**Status:** app and firmware **0.9.1** on the `tanish` branch (newest release [`v0.9.1-tanish.2`](../../releases/tag/v0.9.1-tanish.2)). Run on the real glasses: the link, tap with distance, throughput, hold-to-talk, the critical proximity prompt answered by voice, Marathi answers with distances, and battery and charging reports. Everything else that touches the hardware is **implemented, awaiting hardware verification**: text reading, the full proximity test list, the 0.9.1 battery fixes and the distance sensor on USB power (see [Troubleshooting](#troubleshooting)). Details: [docs/PROGRESS.md](docs/PROGRESS.md).
 
 | Version | What it added |
 |---|---|
@@ -82,7 +82,7 @@ This is a BE major project with two parts:
 
 You need: an **Android 12+** phone with Bluetooth (8 GB RAM recommended; tested on a Galaxy S24 / Android 17), about **5.5 GB free** while importing the model, the glasses, and a computer with Chrome or Edge to flash them.
 
-The latest test build is on the [**Releases page**](../../releases): **[`v0.9.1-tanish`](../../releases/tag/v0.9.1-tanish)** has `SmartGlasses-0.9.1.apk` and `SmartGlasses-0.9.1-firmware.zip` (flashing guide and SHA-256 inside). Older builds are the `v0.x.x-test` pre-releases.
+The latest test build is on the [**Releases page**](../../releases): **[`v0.9.1-tanish.2`](../../releases/tag/v0.9.1-tanish.2)** (newest: app with the Neo-Tokyo look) has `SmartGlasses-0.9.1-build2.apk` and `SmartGlasses-0.9.1-build2-firmware.zip` (flashing guide and SHA-256 inside). `v0.9.1-tanish` is the same firmware with the old look; older builds are the `v0.x.x-test` pre-releases.
 
 ### 1. App
 1. Uninstall any older version of the app (v0.3 bundled the model and takes ~5 GB).
@@ -105,7 +105,7 @@ scripts/fetch-model.sh --push   # download + verify once, then adb push to the a
 </details>
 
 ### 3. Firmware
-1. Download the **firmware zip** from the same release and unzip it. It contains `SmartGlasses-0.9.1-…-merged.bin` (older releases: `smartglasses-firmware-…-merged.bin`).
+1. Download the **firmware zip** from the same release and unzip it. It contains `SmartGlasses-0.9.1-merged.bin` (older releases: `smartglasses-firmware-…-merged.bin`).
 2. In Chrome or Edge, open **https://espressif.github.io/esptool-js/**.
 3. Plug the board in with a USB-C **data** cable (hold **B/BOOT** while plugging in if it isn't detected), then **Connect**.
 4. Flash address **`0x0`**, choose the merged file, **Program**, then press **R/RESET**.
