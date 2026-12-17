@@ -120,6 +120,14 @@ class FramesTest {
         assertNull(unknown.millivolts)
         assertFalse(unknown.low)
         assertNull(Frames.parseEvent(bytes(0x17, 0, 0, 0, 0, 0x0A, 0x0F)))  // truncated
+        // 0.9.1, same bytes as test_battery_report_bytes: on a charger there is a voltage but no percent.
+        assertEquals(0x04, Frames.BAT_FLAG_CHARGING)
+        val charging = Frames.parseEvent(bytes(0x17, 0, 0, 0, 0, 0xA5, 0x0F, 0xFF, Frames.BAT_FLAG_CHARGING)) as GlassesEvent.Battery
+        assertTrue(charging.charging)
+        assertNull(charging.percent)
+        assertEquals(4005, charging.millivolts)
+        assertFalse(charging.low)
+        assertFalse(b.charging)
         // FEAT_BATTERY is bit 4 of the second feature byte; 0.8.x firmware doesn't have it.
         val caps = bytes(2, 0, 8, 0, 0x0D, 0x0F, 0, 0, 0x80, 0x3E, 0x90, 0x01, 1, 1, 9, 60, 50, 0xF4, 0x01, 80, 0, 16, 0, 5, 0)
         assertFalse(Frames.parseCaps(caps)!!.hasBattery)

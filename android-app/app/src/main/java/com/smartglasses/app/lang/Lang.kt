@@ -95,9 +95,16 @@ object Script {
 object OutputLanguage {
     private const val ENOUGH_FOR_DETECTION = 20
 
+    /**
+     * Quoted text is print copied as it is (never translated): an English label quoted in a Marathi
+     * sentence is right, so it doesn't count. Double quotes only: an apostrophe is not a quote.
+     */
+    private val QUOTED = Regex("\"[^\"]*\"|“[^”]*”|«[^»]*»")
+
     fun ok(text: String, want: Lang, detected: String?): Boolean {
-        val deva = Script.devanagariLetters(text)
-        val letters = deva + Script.latinLetters(text)
+        val own = if (want == Lang.EN) text else text.replace(QUOTED, " ")
+        val deva = Script.devanagariLetters(own)
+        val letters = deva + Script.latinLetters(own)
         if (letters < 2 || garbled(text)) return false
         val share = deva.toFloat() / letters
         if (want == Lang.EN) return share < 0.2f

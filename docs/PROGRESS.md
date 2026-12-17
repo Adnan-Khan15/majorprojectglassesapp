@@ -519,3 +519,30 @@ The full list is in [`TOF_TEST_PROTOCOL.md`](TOF_TEST_PROTOCOL.md), "Proximity m
 - While on USB the battery is charging, so the level reads higher than at rest.
 - 0.8.x firmware has no `FEAT_BATTERY`: the app then says only "Glasses connected." as before.
 - The Hindi and Marathi wording has not been checked by a native speaker.
+
+### v0.9.1: charging, robustness (implemented, awaiting hardware verification)
+**What the tester saw (2026-12-17, app log):** 31 % (3774 mV) on connecting, then 78 % (4005 mV) at the next report, right after the charger went in; then 95 % (4151 mV), 93 % (4136 mV), 91 % (4120 mV) at 5-minute steps.
+- The 78 % was the charger's voltage read through the resting-voltage curve. On a charger the cell's terminal voltage is lifted by the charge current, so the curve says nothing; that is a fault in 0.9.0's design, not in the measurement.
+- **Fix:** the board tells charging two ways: a computer on USB (`HWCDC::isPlugged()`, start-of-frame packets), and a jump of 60 mV or more between two readings that a second reading 5 s later confirms (a load sag recovers; a charger doesn't). A wall charger sends no USB packets, so the jump is the only sign there. While charging: `BAT_FLAG_CHARGING` (0x04), no percent, the app shows "Connected · charging", the connect sentence says "Battery charging.", no low warning. Unplugged: a confirmed jump down, or 40 mV below the charging peak (a full cell drops only a little), and the smoothing starts again from the new reading. Charger in / out is reported at once (app only, nothing spoken).
+- **Not explained:** the falling 4151 → 4120 mV after the charge. If the charger was unplugged at about 20:13, the cell stayed far above the 3.77 V it had before a 10-minute charge; that could be the voltage settling after charging (it can take a long time), but it is not measured. Test 9.1.3 measures it with a multimeter.
+- Limits: booted already on a wall charger, the board can't tell (no jump) until it is unplugged; the first minutes after unplugging read high while the voltage settles.
+- Also: the advertisement had no room for the service UUID next to the name (NimBLE printed `Cannot add UUID`, and moved it to the scan response); now the UUID is advertised and the name is in the scan response. The app logs the capabilities once per connection, not once per setting it pushes (6 times).
+- `scripts/e2e_smoke.py`: end-to-end smoke test over serial + adb (see HARDWARE_TESTS.md).
+- Tests: `test_core.cpp` (charger case from the tester's numbers, load sag, full-cell unplug, USB host, report bytes), `FramesTest`, `BatteryTrackerTest`.
+
+### Hardware run, 2026-12-17 evening (firmware 0.9.1 + diagnostics, app 0.9.1, Galaxy S24, tester present)
+Evidence: `e2e-results/` (not committed), phone logcat and serial output. Measured, not inferred, unless marked.
+
+**Passed on the glasses (on battery):** connect + battery on connect + connect sentence on the glasses; taps (photo ~0.3-0.4 s transfer, distance 5/5 valid, answer in Marathi, spoken on the glasses without underruns, 10-14 s from tap to end of speech); double tap does nothing; hold-to-talk asked in Marathi ("हे काय आहे" heard) with the phone's microphone permission **not** granted; triple tap on / off; critical prompt answered "हो" -> YES -> photo + description with distance; Bluetooth reconnects in ~8 s (twice); no crash, no TTS failure, no underrun.
+
+**Found and fixed in this round:**
+- **Marathi answers redone in English** whenever the photo had English print: the model quoted it (as it should), and `OutputLanguage` counted the quote's Latin letters against the language. Quoted text no longer counts (`LanguageTest.quotedPrintDoesNotCountAgainstTheLanguage`, the tester's sentence). Seen fixed on the phone: 4 of 4 such descriptions stayed in Marathi.
+- **False "charging" on battery, then 13 % instead of ~31 %** (21:08, after a hold-to-talk): 0.9.1 measured jumps from the last reading, so a reading taken under camera / radio load (accepted because it was under 60 mV) made the recovery look like a charger; the "unplugged" rule then took one sagging reading as the level. Now jumps are measured from the smoothed level, a charger needs 100 mV (the real ones jumped 230-300 mV today), and the unplug-from-full rule is confirmed by a second reading (`test_battery_load_sags_never_fake_a_charger_or_a_level`).
+- Smoke test: phone-only mode; the proximity switch is found again after a critical card moves it, and a prompt is settled before switching off.
+
+**Found, not fixed (needs a decision or more evidence):**
+- **Distance sensor blind on USB / charger power.** Every reading on the laptop's USB and on a wall charger: no target (`tofraw`: range status 4 "MSRC no target" / 6 "range phase check", signal 0-2 Mcps, "ambient" ~6 Mcps that did not change with a hand at 15 cm or a finger on the windows). On battery the same sensor read 108-891 mm correctly, before and after. Two explanations fit and were **not** told apart: (A) USB / charging power disturbs the sensor (supply noise); (B) the sensor got stuck and only the power-on reset at unplugging (reset reason 1 at 20:57) cleared it. Test 9.1.7. Until then, proximity mode must not be trusted while the glasses are on a charger.
+- **Battery reads high right after charging:** 78 % (4006 mV) just after unplugging at 20:57, 31 % (3775 mV) 8 minutes later. The voltage settles after charging. After a power-on reset the board can't know it was just charging.
+- The model sometimes speaks from its own point of view ("it's in my hand") and once mixed a Hindi word into Marathi ("लिखा आहे"). Not a safety issue; not changed.
+- A 4th press right after a triple tap is taken as a new tap (21:09:58: triple tap off, then a photo). Could be a 4th press or contact bounce; not seen in the board's own log.
+- New serial command `tofraw [n]`: raw readings with the sensor's own range status (ST names), signal and ambient rates.

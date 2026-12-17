@@ -23,7 +23,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * The glasses' battery (firmware 0.9.0+) and the announcement when they connect.
  *
  * The phone never polls: it asks once per connection ([Frames.CMD_BATTERY_READ]); after that the
- * glasses report every 5 minutes by themselves, and at once when the battery becomes low. What is
+ * glasses report every 5 minutes by themselves, and at once when the battery becomes low or a charger
+ * goes in or out. What is
  * spoken is decided by [BatteryTracker].
  */
 class BatteryMonitor(
@@ -51,8 +52,7 @@ class BatteryMonitor(
         scope.launch {
             link.events.collect { e ->
                 if (e !is GlassesEvent.Battery) return@collect
-                val b = BatteryStatus(e.percent, e.millivolts, e.low, SystemClock.elapsedRealtime())
-                link.log("Battery: " + (e.percent?.let { "$it % (${e.millivolts} mV)${if (e.low) ", LOW" else ""}" } ?: "unknown (no plausible voltage)"))
+                val b = BatteryStatus(e.percent, e.millivolts, e.low, SystemClock.elapsedRealtime(), e.charging)
                 val warn = synchronized(tracker) { tracker.onReading(b) }
                 _status.value = b
                 if (warn) {

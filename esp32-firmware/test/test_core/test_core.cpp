@@ -757,33 +757,120 @@ static void test_battery_low_once_with_hysteresis() {
     bat_init(&s);
     TEST_ASSERT_EQUAL_HEX8(BAT_PCT_UNKNOWN, bat_state_percent(&s));
     TEST_ASSERT_EQUAL_HEX8(BAT_FLAG_UNKNOWN, bat_state_flags(&s));
-    TEST_ASSERT_EQUAL(0, bat_update(&s, 3850));  // first reading is taken as it is
+    TEST_ASSERT_EQUAL(0, bat_update(&s, 3850, 0));  // first reading is taken as it is
     TEST_ASSERT_EQUAL(55, bat_state_percent(&s));
-    TEST_ASSERT_EQUAL(0, bat_update(&s, 3650));  // one low reading only moves the average a quarter of the way
-    TEST_ASSERT_EQUAL(3800, s.mv);
+    TEST_ASSERT_EQUAL(0, bat_update(&s, 3820, 0));  // one reading only moves the average a quarter of the way
+    TEST_ASSERT_EQUAL(3843, s.mv);
     int became = 0;
-    for (int i = 0; i < 40; i++) became += bat_update(&s, 3650);
-    TEST_ASSERT_EQUAL(1, became);                // reported once, not on every reading
+    for (int v = 3810; v >= 3650; v -= 10) became += bat_update(&s, (uint16_t)v, 0) & BAT_EV_LOW;
+    for (int i = 0; i < 40; i++) became += bat_update(&s, 3650, 0) & BAT_EV_LOW;
+    TEST_ASSERT_EQUAL(1, became);                   // reported once, not on every reading
     TEST_ASSERT_EQUAL_HEX8(BAT_FLAG_LOW, bat_state_flags(&s));
-    for (int i = 0; i < 40; i++) bat_update(&s, 3700);  // settles at 12 %: above 10, below 13, so still low
+    for (int i = 0; i < 40; i++) bat_update(&s, 3700, 0);  // settles at 12 %: above 10, below 13, so still low
     TEST_ASSERT_EQUAL(12, bat_state_percent(&s));
     TEST_ASSERT_EQUAL(1, s.low);
-    for (int i = 0; i < 40; i++) bat_update(&s, 3750);  // 25 %: charged a little
+    for (int i = 0; i < 40; i++) bat_update(&s, 3750, 0);  // 25 %: charged a little
     TEST_ASSERT_EQUAL(0, s.low);
-    TEST_ASSERT_EQUAL(0, bat_update(&s, 1000));  // unplugged: unknown, not low
+    TEST_ASSERT_EQUAL(0, bat_update(&s, 1000, 0));  // unplugged: unknown, not low
     TEST_ASSERT_EQUAL_HEX8(BAT_FLAG_UNKNOWN, bat_state_flags(&s));
-    TEST_ASSERT_EQUAL(0, bat_update(&s, 5000));
+    TEST_ASSERT_EQUAL(0, bat_update(&s, 5000, 0));
     TEST_ASSERT_EQUAL_HEX8(BAT_FLAG_UNKNOWN, bat_state_flags(&s));
-    TEST_ASSERT_EQUAL(1, bat_update(&s, 3500));  // back with an empty cell: low at once
+    TEST_ASSERT_EQUAL(BAT_EV_LOW, bat_update(&s, 3500, 0));  // back with an empty cell: low at once
 }
 
+// 0.9.1: the tester's glasses read 31 % (3774 mV), then 78 % (4005 mV) right after the charger went in.
+static void test_battery_charger_is_charging_not_a_level() {
+    bat_state_t s;
+    bat_init(&s);
+    for (int i = 0; i < 10; i++) bat_update(&s, 3774, 0);
+    TEST_ASSERT_EQUAL(31, bat_state_percent(&s));
+    TEST_ASSERT_EQUAL(BAT_EV_RECHECK, bat_update(&s, 4005, 0));  // a jump: held back, nothing changes yet
+    TEST_ASSERT_EQUAL(31, bat_state_percent(&s));
+    TEST_ASSERT_EQUAL_HEX8(0, bat_state_flags(&s));
+    TEST_ASSERT_EQUAL(BAT_EV_CHARGING, bat_update(&s, 4010, 0));  // confirmed 5 s later: a charger
+    TEST_ASSERT_TRUE(bat_charging(&s));
+    TEST_ASSERT_EQUAL_HEX8(BAT_PCT_UNKNOWN, bat_state_percent(&s));  // never "78 %"
+    TEST_ASSERT_EQUAL_HEX8(BAT_FLAG_CHARGING, bat_state_flags(&s));
+    for (int v = 4020; v <= 4150; v += 10) TEST_ASSERT_EQUAL(0, bat_update(&s, (uint16_t)v, 0));
+    TEST_ASSERT_EQUAL(BAT_EV_RECHECK, bat_update(&s, 3800, 0));  // unplugged: a jump down
+    TEST_ASSERT_TRUE(bat_charging(&s));
+    TEST_ASSERT_EQUAL(BAT_EV_CHARGING, bat_update(&s, 3795, 0));
+    TEST_ASSERT_FALSE(bat_charging(&s));
+    TEST_ASSERT_EQUAL(3795, s.mv);                  // starts again from the reading, not from 4.15 V
+    TEST_ASSERT_EQUAL(38, bat_state_percent(&s));
+}
+
+static void test_battery_load_sag_is_not_a_charger() {
+    bat_state_t s;
+    bat_init(&s);
+    bat_update(&s, 3850, 0);
+    TEST_ASSERT_EQUAL(BAT_EV_RECHECK, bat_update(&s, 3700, 0));  // a reading during a camera / radio burst
+    TEST_ASSERT_EQUAL(0, bat_update(&s, 3848, 0));               // gone 5 s later: ignored
+    TEST_ASSERT_EQUAL(3850, s.mv);
+    TEST_ASSERT_FALSE(bat_charging(&s));
+    TEST_ASSERT_EQUAL(BAT_EV_RECHECK, bat_update(&s, 3990, 0));  // a spike up that doesn't last
+    TEST_ASSERT_EQUAL(0, bat_update(&s, 3852, 0));
+    TEST_ASSERT_FALSE(bat_charging(&s));
+    TEST_ASSERT_EQUAL(55, bat_state_percent(&s));
+}
+
+// 0.9.1 on the tester's glasses (21:08, on battery): "charging" after a hold-to-talk, then 13 % instead of ~31 %.
+// A reading during camera / radio load was accepted, so the recovery looked like a charger.
+static void test_battery_load_sags_never_fake_a_charger_or_a_level() {
+    bat_state_t s;
+    bat_init(&s);
+    for (int i = 0; i < 10; i++) bat_update(&s, 3780, 0);
+    for (int round = 0; round < 3; round++) {
+        TEST_ASSERT_EQUAL(0, bat_update(&s, 3725, 0) & BAT_EV_CHARGING);  // sags of every size, then back
+        TEST_ASSERT_EQUAL(0, bat_update(&s, 3786, 0) & BAT_EV_CHARGING);
+        TEST_ASSERT_EQUAL(0, bat_update(&s, 3786, 0) & BAT_EV_CHARGING);
+        bat_update(&s, 3660, 0);
+        bat_update(&s, 3784, 0);
+        TEST_ASSERT_FALSE(bat_charging(&s));
+    }
+    TEST_ASSERT_TRUE(bat_state_percent(&s) >= 30);  // never pulled down to a sag
+    // Really charging: one sagging reading doesn't end it.
+    bat_update(&s, 4000, 0);
+    TEST_ASSERT_EQUAL(BAT_EV_CHARGING, bat_update(&s, 4005, 0));
+    for (int v = 4010; v <= 4150; v += 10) bat_update(&s, (uint16_t)v, 0);
+    TEST_ASSERT_EQUAL(BAT_EV_RECHECK, bat_update(&s, 4100, 0));  // 50 mV under the peak: check again
+    TEST_ASSERT_EQUAL(0, bat_update(&s, 4150, 0));               // back: still on the charger
+    TEST_ASSERT_TRUE(bat_charging(&s));
+}
+
+static void test_battery_unplugging_a_full_cell() {
+    bat_state_t s;
+    bat_init(&s);
+    bat_update(&s, 3900, 0);
+    bat_update(&s, 4150, 0);
+    TEST_ASSERT_EQUAL(BAT_EV_CHARGING, bat_update(&s, 4180, 0));
+    for (int i = 0; i < 5; i++) bat_update(&s, 4200, 0);       // full: the charger holds 4.20 V
+    TEST_ASSERT_EQUAL(0, bat_update(&s, 4170, 0));              // off the charger: only 30 mV lower
+    TEST_ASSERT_TRUE(bat_charging(&s));
+    TEST_ASSERT_EQUAL(BAT_EV_RECHECK, bat_update(&s, 4155, 0));  // 45 mV under the peak: check again
+    TEST_ASSERT_EQUAL(BAT_EV_CHARGING, bat_update(&s, 4150, 0));  // still down: unplugged
+    TEST_ASSERT_FALSE(bat_charging(&s));
+    TEST_ASSERT_EQUAL(95, bat_state_percent(&s));
+}
+
+static void test_battery_usb_host_is_external_power() {
+    bat_state_t s;
+    bat_init(&s);
+    TEST_ASSERT_EQUAL(BAT_EV_CHARGING, bat_update(&s, 3300, 1));  // booted on a computer's USB
+    TEST_ASSERT_EQUAL_HEX8(BAT_FLAG_CHARGING, bat_state_flags(&s));  // nearly empty, but on power: not "low"
+    TEST_ASSERT_EQUAL(0, s.low);
+    for (int v = 3320; v <= 3500; v += 20) bat_update(&s, (uint16_t)v, 1);
+    TEST_ASSERT_EQUAL(BAT_EV_CHARGING | BAT_EV_LOW, bat_update(&s, 3480, 0));  // USB out, still nearly empty
+    TEST_ASSERT_EQUAL(3480, s.mv);
+    TEST_ASSERT_EQUAL_HEX8(BAT_FLAG_LOW, bat_state_flags(&s));
+}
 static void test_battery_report_bytes() {  // same bytes in FramesTest.kt
     TEST_ASSERT_EQUAL_HEX8(0x17, EVT_BATTERY);
     TEST_ASSERT_EQUAL_HEX8(0x17, CMD_BATTERY_READ);
     TEST_ASSERT_EQUAL_HEX32(0x1000, FEAT_BATTERY);
     bat_state_t s;
     bat_init(&s);
-    bat_update(&s, 3850);
+    bat_update(&s, 3850, 0);
     uint8_t out[BAT_REPORT_LEN];
     TEST_ASSERT_EQUAL(BAT_REPORT_LEN, bat_pack(&s, out));
     const uint8_t want[] = {0x0A, 0x0F, 55, 0};
@@ -792,6 +879,11 @@ static void test_battery_report_bytes() {  // same bytes in FramesTest.kt
     bat_pack(&s, out);
     const uint8_t unknown[] = {0, 0, 0xFF, BAT_FLAG_UNKNOWN};
     TEST_ASSERT_EQUAL_HEX8_ARRAY(unknown, out, sizeof unknown);
+    bat_update(&s, 4005, 1);  // charging: the voltage is sent, the percent isn't
+    bat_pack(&s, out);
+    const uint8_t charging[] = {0xA5, 0x0F, 0xFF, BAT_FLAG_CHARGING};
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(charging, out, sizeof charging);
+    TEST_ASSERT_EQUAL_HEX8(0x04, BAT_FLAG_CHARGING);
 }
 
 int main(int, char**) {
@@ -837,6 +929,11 @@ int main(int, char**) {
     RUN_TEST(test_photos_are_not_mirrored_on_either_sensor);
     RUN_TEST(test_battery_percent_curve);
     RUN_TEST(test_battery_low_once_with_hysteresis);
+    RUN_TEST(test_battery_charger_is_charging_not_a_level);
+    RUN_TEST(test_battery_load_sag_is_not_a_charger);
+    RUN_TEST(test_battery_load_sags_never_fake_a_charger_or_a_level);
+    RUN_TEST(test_battery_unplugging_a_full_cell);
+    RUN_TEST(test_battery_usb_host_is_external_power);
     RUN_TEST(test_battery_report_bytes);
     return UNITY_END();
 }

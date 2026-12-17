@@ -279,3 +279,18 @@ Serial console: `big` takes one high-res and then one VGA photo (nothing is sent
 | 9.0.9 | Report the time from full to the low warning with normal use | Report | not measured |
 
 Bench supply instead of the cell (optional, with care): set 3.85 V → about 55 %; lower to 3.65 V and wait a minute or two (the reading is smoothed and taken every 30 s) → the low warning once.
+
+### v0.9.1 checks: charging, automated smoke test
+
+| # | Step | Pass criterion | Result |
+|---|---|---|---|
+| 9.1.1 | Glasses on battery, connected: plug in a **wall charger** | Within about 35 s Home shows "Connected · charging"; serial `[BAT] charging started: charging (voltage jump)`. Nothing is spoken | not measured |
+| 9.1.2 | Unplug it | Home shows a percentage again within about 35 s (serial `charging stopped`). Report the number | not measured |
+| 9.1.3 | After a charge: multimeter across the cell and `bat` right after unplugging, then 10, 30 and 60 min later | Report all four pairs (how long the voltage takes to settle after charging) | not measured |
+| 9.1.4 | Plug into the computer's USB | `bat` says `charging (USB host)`, flags 0x04 | not measured |
+| 9.1.5 | `python scripts/e2e_smoke.py --port COM14` with the glasses on USB and connected to the app | 0 failed; send `e2e-results/<time>/report.md` and the two logs | not measured |
+| 9.1.6 | `python scripts/e2e_smoke.py --phone-only`, glasses on battery pointed at something 0.3-1 m away | 0 failed | 2026-12-17: 41/42 (the failure was the script's switch tap during a real critical prompt; fixed in the script) |
+| 9.1.7 | Distance sensor on USB: plug in **without** switching off, hand at 15 cm, `tofraw 15` | About 150 mm, status 11 (range complete). If "no target": the sensor fails on USB power (see PROGRESS, hardware run) | not measured |
+| 9.1.8 | On battery: hold-to-talk 3 times, then wait 2 min and read the Home chip | Never "charging" on battery; the percentage doesn't drop by more than a few % | not measured |
+
+**`scripts/e2e_smoke.py`** drives the glasses over the serial console (same code as the button) and reads the phone's log over adb. It restarts the glasses, then checks: boot, battery, advertising, connect time, capabilities once, battery on connect, the connect sentence played on the glasses; `bat`; three taps (photo, transfer, distance, answer, speech on the glasses without underruns, time); a double tap does nothing; triple tap on and off; a simulated critical prompt with no answer, settled by the board; a 2 s hold-to-talk; two more restarts and reconnects, and a tap after them; at the end no crash, brownout, dropped event, underrun, TTS failure or unexpected disconnect. It proves the events happen, not that the speech sounds right; listen while it runs. It takes about 5 minutes.

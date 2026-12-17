@@ -40,6 +40,7 @@ static void help() {
         "  ceil [1-100]   loudness ceiling, % of full scale (default 50)\n"
         "  mic [s]        mic level meter (default 3 s)\n"
         "  tof [n]        n ToF readings (default 10)\n"
+        "  tofraw [n]     n raw ToF readings with the sensor's status, signal and ambient light (default 5)\n"
         "  set <key> <v>  hold <ms> | tofn <n> | tofb <ms> | micgain <x10> | tapgap <ms>\n"
         "                 pxslow | pxmed | pxfast | pxcrit | pxhyst <mm> | pxn <n> | pxcool <s> | pxappr <mm/s> | pxlisten <s> | pxbudget <ms>\n"
         "  beeper [on|off|?] proximity mode: toggle / on / off / status\n"
@@ -152,6 +153,7 @@ static void run(char* cmd) {
                       settings::get().ceilingPct > 50 ? "  (above 50%: check the speaker isn't distorting or the board resetting)" : "");
     } else if (!strcmp(c, "mic")) micMeter(argc > 1 ? constrain(atoi(argv[1]), 1, 30) : 3);
     else if (!strcmp(c, "tof")) tofReadings(argc > 1 ? constrain(atoi(argv[1]), 1, 15) : 10);
+    else if (!strcmp(c, "tofraw")) tof::diagnose(argc > 1 ? constrain(atoi(argv[1]), 1, 15) : 5);
     else if (!strcmp(c, "set") && argc == 3) setKey(argv[1], atol(argv[2]));
     else if (!strcmp(c, "beeper")) {  // not "prox...": a leading p is the instant tap key
         if (argc > 1 && !strcmp(argv[1], "?")) prox::printStatus();

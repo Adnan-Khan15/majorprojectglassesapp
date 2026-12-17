@@ -85,7 +85,7 @@ enum {
     // Language menu (FEAT_MENU):
     EVT_MENU = 0x16,             // u8 phase (MENU_PHASE_*), u8 value
     // Battery (FEAT_BATTERY): every 5 min while connected, at once when it becomes low, and after CMD_BATTERY_READ.
-    EVT_BATTERY = 0x17,          // u16 battery mV (0 = unknown), u8 percent (0xFF = unknown), u8 flags (BAT_FLAG_* in battery.h)
+    EVT_BATTERY = 0x17,          // u16 battery mV (0 = unknown), u8 percent (0xFF = unknown or charging), u8 flags (BAT_FLAG_* in battery.h: 1 low, 2 unknown, 4 charging)
 };
 #define PROX_SRC_BOOT 0
 #define PROX_SRC_TRIPLE_TAP 1

@@ -31,6 +31,7 @@ object Phrases {
 
     // ---- battery (glasses) ----
     val BATTERY = p("battery", "Battery {0} percent.", "बैटरी {0} प्रतिशत।", "बॅटरी {0} टक्के.")
+    val BATTERY_CHARGING = p("battery_charging", "Battery charging.", "बैटरी चार्ज हो रही है।", "बॅटरी चार्ज होत आहे.")
     val BATTERY_LOW = p("battery_low", "Battery low, {0} percent. Please charge the glasses.",
         "बैटरी कम है, {0} प्रतिशत। चश्मा चार्ज कीजिए।", "बॅटरी कमी आहे, {0} टक्के. चष्मा चार्ज करा.")
 

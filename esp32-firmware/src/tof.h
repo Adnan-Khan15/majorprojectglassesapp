@@ -25,4 +25,6 @@ void stopContinuous();
 tof_sample_t readContinuous(uint32_t timeoutMs);
 /** Re-initialises the I2C bus and sensor after repeated failures; restarts continuous ranging if it was wanted. */
 bool reinit();
+/** Serial diagnostics: n single readings with the sensor's own range status, signal and ambient rates. */
+void diagnose(uint8_t n);
 }

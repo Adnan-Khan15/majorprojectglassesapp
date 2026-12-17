@@ -87,6 +87,8 @@ object Frames {
     const val BAT_FLAG_LOW = 0x01
     /** No plausible voltage (no battery, divider not connected). */
     const val BAT_FLAG_UNKNOWN = 0x02
+    /** On a charger (0.9.1+): the voltage says nothing about the level, so there is no percent. */
+    const val BAT_FLAG_CHARGING = 0x04
     const val BAT_PCT_UNKNOWN = 0xFF
     const val MENU_PHASE_OPEN = 0
     const val MENU_PHASE_TAPS = 1
@@ -284,8 +286,10 @@ object Frames {
                 0x16 -> GlassesEvent.Menu(ms, u8(), u8())
                 EVT_BATTERY -> {
                     val mv = u16(); val pct = u8(); val flags = u8()
-                    val unknown = flags and BAT_FLAG_UNKNOWN != 0 || pct > 100
-                    GlassesEvent.Battery(ms, if (unknown) null else pct, if (unknown) null else mv, !unknown && flags and BAT_FLAG_LOW != 0)
+                    val unknown = flags and BAT_FLAG_UNKNOWN != 0
+                    val charging = !unknown && flags and BAT_FLAG_CHARGING != 0
+                    val level = !unknown && !charging && pct <= 100
+                    GlassesEvent.Battery(ms, if (level) pct else null, if (unknown || mv == 0) null else mv, level && flags and BAT_FLAG_LOW != 0, charging)
                 }
                 else -> GlassesEvent.Unknown(ms, type)
             }
@@ -397,6 +401,6 @@ sealed interface GlassesEvent {
     /** Language menu: [phase] = Frames.MENU_PHASE_*; [value] = number of taps, or why it ended. */
     data class Menu(override val boardMs: Long, val phase: Int, val value: Int) : GlassesEvent
     /** Battery level; [percent] and [millivolts] null = unknown (no battery, divider not connected). [low]: below 10 %. */
-    data class Battery(override val boardMs: Long, val percent: Int?, val millivolts: Int?, val low: Boolean) : GlassesEvent
+    data class Battery(override val boardMs: Long, val percent: Int?, val millivolts: Int?, val low: Boolean, val charging: Boolean = false) : GlassesEvent
     data class Unknown(override val boardMs: Long, val type: Int) : GlassesEvent
 }

@@ -43,6 +43,7 @@ Tester's build (2026-12-17): 3.7 V 300 mAh Li-Po; 8 Ω 1 W speaker; MAX98357A **
 
 ## Battery (0.9.0)
 - Percent and the low latch are decided in pure C `lib/glasses_core/src/battery.c` (Li-Po curve, EMA, low below 10 %, cleared at 13 %), host-tested; `src/battery_adc.cpp` measures every 30 s, only while the speaker and mic are idle, and sends `EVT_BATTERY` every 5 min, at once when it becomes low, and on `CMD_BATTERY_READ`.
+- **Charging (0.9.1):** a USB host (`HWCDC::isPlugged`) or a confirmed voltage jump means charging: then no percent is reported (`BAT_FLAG_CHARGING`), never "low". A charger's voltage must never be read as a level.
 - Phone: `assistant/BatteryTracker` (pure, tested) decides what is spoken: "Glasses connected. Battery N percent." once per connection (with Announce status), and the low warning once per drop (always). Routine reports only update the Home chip; nothing is spoken.
 
 ## Where things live (Phase 3)

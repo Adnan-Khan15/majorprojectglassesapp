@@ -135,9 +135,12 @@ void begin(AudioDownFn onAudioDown) {
     audioDownChar->setCallbacks(new AudioDownCallbacks());
 
     NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
-    adv->setName(GLASSES_DEVICE_NAME);
-    adv->addServiceUUID(SERVICE_UUID);
+    // Flags + a 128-bit UUID + the name don't fit in 31 bytes: the UUID goes in the advertisement
+    // (the phone scans for it), the name in the scan response. Order matters: setName() uses the
+    // scan response only once it is enabled.
     adv->enableScanResponse(true);
+    adv->addServiceUUID(SERVICE_UUID);
+    adv->setName(GLASSES_DEVICE_NAME);
     startAdvertising();
 }
 

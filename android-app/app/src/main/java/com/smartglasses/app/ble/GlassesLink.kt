@@ -229,12 +229,16 @@ class GlassesLink(private val context: Context, private val scope: CoroutineScop
         val e = Frames.parseEvent(bytes) ?: return log("Malformed EVENT (${bytes.size} bytes)")
         when (e) {
             is GlassesEvent.CapsEvent -> {
+                val prev = _caps.value
                 _caps.value = e.caps
+                val first = !configured
                 if (!configured) {
                     configured = true
                     onFirstCaps?.let { hook -> scope.launch { hook(e.caps) } }
                 }
-                log("Glasses firmware ${e.caps.firmware}, protocol v${e.caps.protocol}: camera=${e.caps.hasCamera} " +
+                // Each setting sent on connecting is answered with CAPS: log the hardware once, not six times.
+                val same = prev != null && prev.firmware == e.caps.firmware && prev.features == e.caps.features && prev.resetReason == e.caps.resetReason
+                if (first || !same) log("Glasses firmware ${e.caps.firmware}, protocol v${e.caps.protocol}: camera=${e.caps.hasCamera} " +
                     "ToF=${e.caps.hasTof} speaker=${e.caps.hasSpeaker} mic=${e.caps.hasMic}, reset reason ${e.caps.resetReason}" +
                     if (e.caps.brownoutReset) " (BROWNOUT)" else "")
             }
@@ -244,6 +248,11 @@ class GlassesLink(private val context: Context, private val scope: CoroutineScop
                 tofWaiters.getOrPut(e.imageId) { kotlinx.coroutines.CompletableDeferred() }.complete(e.reading)
             }
             is GlassesEvent.Error -> log("← Glasses error ${e.code}: ${e.text}")
+            is GlassesEvent.Battery -> log("← Battery: " + when {
+                e.charging -> "charging (${e.millivolts} mV while charging)"
+                e.percent == null -> "unknown (no plausible voltage on D2)"
+                else -> "${e.percent} % (${e.millivolts} mV)${if (e.low) ", LOW" else ""}"
+            })
             is GlassesEvent.PhotoCaptured -> log("← Photo ${e.imageId} captured: ${e.size} bytes, ${e.pressToCaptureMs} ms after press" +
                 if (e.rejectedFirstLen > 0) " (first frame was only ${e.rejectedFirstLen} bytes, retried)" else "")
             is GlassesEvent.ImageAborted -> emitAll(assembler.abort("glasses aborted the photo"))

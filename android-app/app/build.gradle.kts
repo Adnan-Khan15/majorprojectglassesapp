@@ -13,8 +13,8 @@ android {
         // Android 12+: runtime BLUETOOTH_SCAN/CONNECT, no location permission needed.
         minSdk = 31
         targetSdk = 35
-        versionCode = 14
-        versionName = "0.9.0"
+        versionCode = 15
+        versionName = "0.9.1"
         // LiteRT-LM ships arm64 native code; every phone this targets is arm64.
         ndk { abiFilters += "arm64-v8a" }
     }

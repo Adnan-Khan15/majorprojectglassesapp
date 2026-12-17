@@ -83,7 +83,7 @@ fun HomeScreen(onOpenSettings: () -> Unit, vm: AssistantViewModel = viewModel())
 
     val connected = link is LinkState.Connected
     val glassesValue = when (val l = link) {
-        is LinkState.Connected -> battery?.percent?.let { "Connected · battery $it %" + if (battery?.low == true) " (low)" else "" } ?: "Connected"
+        is LinkState.Connected -> if (battery?.charging == true) "Connected · charging" else battery?.percent?.let { "Connected · battery $it %" + if (battery?.low == true) " (low)" else "" } ?: "Connected"
         LinkState.BluetoothOff -> "Bluetooth is off"
         LinkState.Scanning -> "Looking…"
         is LinkState.Connecting -> "Connecting…"
@@ -183,6 +183,8 @@ private fun yes(b: Boolean) = if (b) "OK" else "missing"
 
 private fun batteryDetail(b: BatteryStatus?): String {
     if (b == null) return "Battery: waiting for the first reading."
+    if (b.charging) return "Battery: charging" + (b.millivolts?.let { " (%.2f V on the charger)".format(it / 1000.0) } ?: "") +
+        ". The level is shown again once the glasses are unplugged: on a charger the voltage reads too high."
     val pct = b.percent ?: return "Battery: no plausible reading (is the divider on D2 connected?)."
     val volts = b.millivolts?.let { " (%.2f V)".format(it / 1000.0) } ?: ""
     val min = (SystemClock.elapsedRealtime() - b.atMs) / 60_000

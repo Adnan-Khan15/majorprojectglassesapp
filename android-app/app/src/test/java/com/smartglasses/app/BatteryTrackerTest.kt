@@ -47,10 +47,36 @@ class BatteryTrackerTest {
         assertFalse(t.onReading(b(11)))
         assertTrue(t.onReading(b(9, low = true)))
         assertFalse(t.onReading(b(9, low = true)))
+        assertFalse(t.onReading(b(null)))             // one bad reading in between doesn't repeat the warning
+        assertFalse(t.onReading(b(9, low = true)))
         assertFalse(t.onReading(b(11, low = true)))  // the glasses keep it low up to 13 %
         assertFalse(t.onReading(b(14)))               // charged a little
         assertTrue(t.onReading(b(9, low = true)))     // dropped again: said again
         assertEquals(9, t.status?.percent)
+    }
+
+    @Test
+    fun onAChargerItSaysChargingAndNeverALevelOrLow() {
+        val charging = BatteryStatus(null, 4005, low = false, atMs = 0, charging = true)
+        val t = BatteryTracker()
+        t.onReading(charging)
+        assertEquals("Glasses connected. Battery charging.", t.connectAnnouncement(true, Lang.EN).text)
+        val quiet = BatteryTracker()
+        quiet.onReading(charging)
+        assertTrue(quiet.connectAnnouncement(false, Lang.EN).parts.isEmpty())  // nothing to warn about
+        assertTrue(BatteryTracker().apply { onReading(charging) }.connectAnnouncement(true, Lang.MR).text.contains("बॅटरी चार्ज होत आहे"))
+    }
+
+    @Test
+    fun chargerInAndOutIsSilentUnlessStillLow() {
+        val t = BatteryTracker()
+        t.onReading(b(31))
+        t.connectAnnouncement(true, Lang.EN)
+        assertFalse(t.onReading(BatteryStatus(null, 4005, low = false, atMs = 0, charging = true)))  // the 31 -> 78 % case
+        assertEquals(true, t.status?.charging)
+        assertFalse(t.onReading(b(38)))                     // unplugged: a level again, nothing spoken
+        assertFalse(t.onReading(BatteryStatus(null, 3700, low = true, atMs = 0, charging = true)))  // a stale low flag on a charger
+        assertTrue(t.onReading(b(8, low = true)))           // unplugged too early: still low, said once
     }
 
     @Test

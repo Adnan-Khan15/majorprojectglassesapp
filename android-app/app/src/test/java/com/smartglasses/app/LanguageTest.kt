@@ -74,6 +74,16 @@ class LanguageTest {
         assertFalse("other script", OutputLanguage.ok("নীল কলম टेबल", Lang.HI, null))
     }
 
+    @Test
+    fun quotedPrintDoesNotCountAgainstTheLanguage() {
+        // Rejected on the tester's phone (0.9.1, 2026-12-17) and redone in English: the English is the mug's print.
+        assertTrue(OutputLanguage.ok("एक पांढरा कप ज्यावर \"Father You're the GREATEST World's Best\" असे लिहिलेले आहे.", Lang.MR, "mr"))
+        assertTrue(OutputLanguage.ok("एक सफ़ेद मग जिस पर “Father You're the GREATEST World's Best” लिखा है।", Lang.HI, "hi"))
+        assertFalse("only a quote is left", OutputLanguage.ok("\"a white mug with World's Best printed on it\"", Lang.MR, "en"))
+        assertFalse("English around a quote", OutputLanguage.ok("a white mug that says \"पिता\"", Lang.HI, "en"))
+        assertFalse("an apostrophe is not a quote", OutputLanguage.ok("a mug that's white and it's big", Lang.MR, "en"))
+    }
+
     // ---- the safety rules hold in every language ----
 
     private fun say(answer: String, l: Lang) = AnswerComposer.composeAnswer(AiAnswer("", "", Found.YES, null, answer, Confidence.HIGH), null, ComposeSettings(lang = l))

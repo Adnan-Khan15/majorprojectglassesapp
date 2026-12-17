@@ -10,6 +10,7 @@ These are spoken aloud to someone who can't see the screen, so they should sound
 | disconnected | Glasses disconnected. | चश्मे का कनेक्शन टूट गया। | चष्म्याचं कनेक्शन तुटलं. | |
 | ai_ready | AI ready. | एआई तैयार है। | एआय तयार आहे. | |
 | battery | Battery {0} percent. | बैटरी {0} प्रतिशत। | बॅटरी {0} टक्के. | |
+| battery_charging | Battery charging. | बैटरी चार्ज हो रही है। | बॅटरी चार्ज होत आहे. | |
 | battery_low | Battery low, {0} percent. Please charge the glasses. | बैटरी कम है, {0} प्रतिशत। चश्मा चार्ज कीजिए। | बॅटरी कमी आहे, {0} टक्के. चष्मा चार्ज करा. | |
 | prox_on | Proximity on. | नज़दीकी चेतावनी चालू। | जवळच्या वस्तूंची सूचना चालू. | |
 | prox_off | Proximity off. | नज़दीकी चेतावनी बंद। | जवळच्या वस्तूंची सूचना बंद. | |

@@ -127,7 +127,7 @@ The glasses are a BLE GATT server named `SmartGlasses`, service `6e1a0001-4b7d-4
 | IMAGE_DATA | `…0003…` | glasses → phone | indicate | Photo in ≤ 244 B chunks, each acknowledged (slow path, used for resends) |
 | RESULT_TEXT | `…0004…` | phone → glasses | write | The spoken sentence as text (logged on the serial console) |
 | COMMAND | `…0005…` | phone → glasses | write | Capture, stop playback, volume, tone, capabilities, ping, resend/abort photo, throughput test, settings, mic monitor/test, distance read, earcon |
-| EVENT | `…0006…` | glasses → phone | notify | Button down/up, hold, recording start/stop, photo captured, **distance result**, playback started/done, underrun, **credits**, errors, capabilities, mic level, **battery** (0.9.0: mV, %, low flag; every 5 min, at once when it becomes low, and on `CMD_BATTERY_READ`) |
+| EVENT | `…0006…` | glasses → phone | notify | Button down/up, hold, recording start/stop, photo captured, **distance result**, playback started/done, underrun, **credits**, errors, capabilities, mic level, **battery** (0.9.0: mV, %, low / charging flags; every 5 min, at once when it becomes low or a charger goes in or out, and on `CMD_BATTERY_READ`) |
 | AUDIO_UP | `…0007…` | glasses → phone | notify | 8-byte header (stream, flags, sequence, ADPCM state) + data: question audio (stream 1), mic test (4), **fast photo chunks** (5), throughput test (3) |
 | AUDIO_DOWN | `…0008…` | phone → glasses | write without response | Spoken answer (stream 2): 25 ms IMA ADPCM frames, sent only within the glasses' credits |
 
@@ -158,6 +158,8 @@ python3 ../scripts/make_arduino_sketch.py   # regenerate the Arduino IDE sketch 
 python3 -m unittest discover -s scripts/tests
 scripts/latency_report.py latency.csv [--mode tap|question]   # p50/p90 per stage (Diagnostics → Export)
 scripts/wer.py results.csv references.csv                      # speech-recognition spike scoring
+python3 scripts/e2e_smoke.py --port /dev/ttyACM0               # end-to-end smoke test: glasses on USB + phone on adb
+python3 scripts/e2e_smoke.py --phone-only                       # the same from the phone's buttons (glasses on battery)
 ```
 
 ### Code map
@@ -184,13 +186,13 @@ esp32-firmware/
 
 ### Serial console (115200 baud)
 
-`p` tap · `h` 2 s hold-to-talk · `big` (one high-res photo) · `cam` (sensor model, photo size, flip / mirror) · `bat` (battery: pin and battery mV, %, flags) · `caps` · `tone 1000 500` · `vol 100` · `ceil 50` · `mic 3` (level meter) · `tof 10` · `set hold|tofn|tofb|micgain <v>` · `?`
+`p` tap · `h` 2 s hold-to-talk · `big` (one high-res photo) · `cam` (sensor model, photo size, flip / mirror) · `bat` (battery: pin and battery mV, %, flags) · `tofraw 5` (raw distance readings with the sensor's status, signal, ambient light) · `caps` · `tone 1000 500` · `vol 100` · `ceil 50` · `mic 3` (level meter) · `tof 10` · `set hold|tofn|tofb|micgain <v>` · `?`
 
 ---
 
 ## Testing
 
-- **Automated** (computer only): 219 Android unit tests, 42 firmware native tests and 5 Python tests. They cover the protocol bytes, ADPCM golden vectors, photo reassembly (including lost chunks and CRC), the model store state machine, the answer composer (distance rules, rounding, units, safety wording, centre rule), the JSON contract, the mic stream, history export, calibration and the scripts.
+- **Automated** (computer only): 222 Android unit tests, 47 firmware native tests and 5 Python tests. They cover the protocol bytes, ADPCM golden vectors, photo reassembly (including lost chunks and CRC), the model store state machine, the answer composer (distance rules, rounding, units, safety wording, centre rule), the JSON contract, the mic stream, history export, calibration and the scripts.
 - **On hardware:** [docs/HARDWARE_TESTS.md](docs/HARDWARE_TESTS.md) (per milestone, with expected output), [docs/TOF_TEST_PROTOCOL.md](docs/TOF_TEST_PROTOCOL.md) (distance accuracy) and [docs/STT_SPIKE.md](docs/STT_SPIKE.md) (speech recognition).
 
 ---
