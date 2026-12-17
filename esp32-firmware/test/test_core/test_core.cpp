@@ -12,6 +12,7 @@
 #include "elapsed.h"
 #include "menu_mode.h"
 #include "jpeg_size.h"
+#include "battery.h"
 
 void setUp() {}
 void tearDown() {}
@@ -733,6 +734,66 @@ static void test_photos_are_not_mirrored_on_either_sensor() {
     TEST_ASSERT_EQUAL(0, r);
 }
 
+// ---- 0.9.0: battery level ----
+
+static void test_battery_percent_curve() {
+    TEST_ASSERT_EQUAL(100, bat_percent(4200));
+    TEST_ASSERT_EQUAL(100, bat_percent(4350));   // charging can read above a full cell
+    TEST_ASSERT_EQUAL(50, bat_percent(3840));
+    TEST_ASSERT_EQUAL(10, bat_percent(3690));
+    TEST_ASSERT_EQUAL(13, bat_percent(3700));    // between 3690 (10 %) and 3710 (15 %), rounded
+    TEST_ASSERT_EQUAL(0, bat_percent(3270));
+    TEST_ASSERT_EQUAL(0, bat_percent(3000));
+    uint8_t prev = 0;
+    for (uint16_t mv = 3000; mv <= 4300; mv++) {  // never goes down as the voltage goes up
+        uint8_t p = bat_percent(mv);
+        TEST_ASSERT_TRUE(p >= prev && p <= 100);
+        prev = p;
+    }
+}
+
+static void test_battery_low_once_with_hysteresis() {
+    bat_state_t s;
+    bat_init(&s);
+    TEST_ASSERT_EQUAL_HEX8(BAT_PCT_UNKNOWN, bat_state_percent(&s));
+    TEST_ASSERT_EQUAL_HEX8(BAT_FLAG_UNKNOWN, bat_state_flags(&s));
+    TEST_ASSERT_EQUAL(0, bat_update(&s, 3850));  // first reading is taken as it is
+    TEST_ASSERT_EQUAL(55, bat_state_percent(&s));
+    TEST_ASSERT_EQUAL(0, bat_update(&s, 3650));  // one low reading only moves the average a quarter of the way
+    TEST_ASSERT_EQUAL(3800, s.mv);
+    int became = 0;
+    for (int i = 0; i < 40; i++) became += bat_update(&s, 3650);
+    TEST_ASSERT_EQUAL(1, became);                // reported once, not on every reading
+    TEST_ASSERT_EQUAL_HEX8(BAT_FLAG_LOW, bat_state_flags(&s));
+    for (int i = 0; i < 40; i++) bat_update(&s, 3700);  // settles at 12 %: above 10, below 13, so still low
+    TEST_ASSERT_EQUAL(12, bat_state_percent(&s));
+    TEST_ASSERT_EQUAL(1, s.low);
+    for (int i = 0; i < 40; i++) bat_update(&s, 3750);  // 25 %: charged a little
+    TEST_ASSERT_EQUAL(0, s.low);
+    TEST_ASSERT_EQUAL(0, bat_update(&s, 1000));  // unplugged: unknown, not low
+    TEST_ASSERT_EQUAL_HEX8(BAT_FLAG_UNKNOWN, bat_state_flags(&s));
+    TEST_ASSERT_EQUAL(0, bat_update(&s, 5000));
+    TEST_ASSERT_EQUAL_HEX8(BAT_FLAG_UNKNOWN, bat_state_flags(&s));
+    TEST_ASSERT_EQUAL(1, bat_update(&s, 3500));  // back with an empty cell: low at once
+}
+
+static void test_battery_report_bytes() {  // same bytes in FramesTest.kt
+    TEST_ASSERT_EQUAL_HEX8(0x17, EVT_BATTERY);
+    TEST_ASSERT_EQUAL_HEX8(0x17, CMD_BATTERY_READ);
+    TEST_ASSERT_EQUAL_HEX32(0x1000, FEAT_BATTERY);
+    bat_state_t s;
+    bat_init(&s);
+    bat_update(&s, 3850);
+    uint8_t out[BAT_REPORT_LEN];
+    TEST_ASSERT_EQUAL(BAT_REPORT_LEN, bat_pack(&s, out));
+    const uint8_t want[] = {0x0A, 0x0F, 55, 0};
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(want, out, sizeof want);
+    bat_init(&s);
+    bat_pack(&s, out);
+    const uint8_t unknown[] = {0, 0, 0xFF, BAT_FLAG_UNKNOWN};
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(unknown, out, sizeof unknown);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_crc32_check_value);
@@ -774,5 +835,8 @@ int main(int, char**) {
     RUN_TEST(test_menu_mic_waits_for_a_silent_speaker);
     RUN_TEST(test_jpeg_size_from_the_picture);
     RUN_TEST(test_photos_are_not_mirrored_on_either_sensor);
+    RUN_TEST(test_battery_percent_curve);
+    RUN_TEST(test_battery_low_once_with_hysteresis);
+    RUN_TEST(test_battery_report_bytes);
     return UNITY_END();
 }

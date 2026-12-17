@@ -25,7 +25,12 @@
 #define PIN_TOF_SDA 9       // D10
 #define PIN_TOF_SCL 7       // D8
 
+// Battery voltage divider: Bat+ -> 100k -> D2 -> 100k -> GND (the pin sees half the battery
+// voltage, ADC1 channel 2). No pull-up or pull-down on this pin: the internal ~45k pull-down
+// would sit across the lower 100k and both skew the reading and drain the battery.
+#define PIN_BAT_ADC 3       // D2
+
 // Header pins with nothing attached: pulled down so they can't float.
-// D1 = GPIO2, D2 = GPIO3, D6 = GPIO43. (D3-D5 are I2S, D8/D10 are I2C, D9 = GPIO8 is
-// left alone because it's the SD MISO line; D7 = GPIO44 is UART RX.)
-#define UNUSED_PULLDOWN_PINS {2, 3, 43}
+// D1 = GPIO2, D6 = GPIO43. (D2 is the battery divider, D3-D5 are I2S, D8/D10 are I2C,
+// D9 = GPIO8 is left alone because it's the SD MISO line; D7 = GPIO44 is UART RX.)
+#define UNUSED_PULLDOWN_PINS {2, 43}

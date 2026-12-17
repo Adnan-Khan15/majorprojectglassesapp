@@ -96,7 +96,7 @@ def main():
     for n in extra:
         os.remove(os.path.join(OUT, n))
     for n, (_, text) in want.items():
-        with open(os.path.join(OUT, n), "w", encoding="utf-8") as f:
+        with open(os.path.join(OUT, n), "w", encoding="utf-8", newline="\n") as f:  # LF on every OS
             f.write(text)
     print(f"wrote {len(want)} files to {os.path.relpath(OUT, ROOT)}")
 

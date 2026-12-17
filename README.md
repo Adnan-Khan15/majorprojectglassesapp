@@ -89,13 +89,16 @@ The firmware and the app go together: install both from the same release.
 |---|---|---|
 | Push-button | **D0** (GPIO1) to **3V3** | Pressed = HIGH; internal pull-down |
 | Status light | onboard **user LED** (GPIO21) | Lit while a photo is captured and sent |
-| MAX98357A amp | **BCLK → D4** (GPIO5), **LRC → D5** (GPIO6), **DIN → D3** (GPIO4), **VIN → 5V**, GND → GND | 1 W / 8 Ω speaker on the amp's + and − |
+| MAX98357A amp | **BCLK → D4** (GPIO5), **LRC → D5** (GPIO6), **DIN → D3** (GPIO4), **VIN → 5V** (or 3V3, see below), GND → GND | 1 W / 8 Ω speaker on the amp's + and − |
 | VL53L0X distance sensor | **SDA → D10** (GPIO9), **SCL → D8** (GPIO7), VIN → 3V3, GND → GND | |
+| Battery level (0.9.0) | **Bat+ → 100 kΩ → D2** (GPIO3) **→ 100 kΩ → GND** | Halves the battery voltage for the ADC; draws about 20 µA all the time |
 | Microphone | onboard PDM mic (GPIO42/41) | nothing to wire |
-| Camera | onboard OV2640/OV3660 | mounted turned; the firmware sets flip and mirror for each sensor model (`camera_flip.h`), the phone turns the photo the last 90° |
+| Camera | onboard OV2640/OV3660 (the tester's is an **OV3660**) | mounted turned; the firmware sets flip and mirror for each sensor model (`camera_flip.h`), the phone turns the photo the last 90° |
+
+**The tester's glasses (2026-12-17):** OV3660 camera, 3.7 V 300 mAh Li-Po, battery divider on D2 as above, amp **VIN on 3V3 and GAIN tied to 3V3** (GAIN to VDD = 6 dB in the datasheet, 3 dB less than floating). On battery the XIAO's 5V pin isn't powered, so 3V3 is the supply that works without USB; it is quieter than 5V. The loudness numbers below were worked out for 5V and 9 dB, so on this wiring the speaker gets less than they say (not measured).
 
 - **No microSD card.** GPIO7/8/9 and GPIO21 are also the Sense board's SD-card lines.
-- **Loudness** is capped in software at **50 % of full scale** (volume is a % of that ceiling) to protect the speaker. The app's slider stops at **70 %**, calculated as about 0.8 W into 8 Ω with the amp's default 9 dB gain (not measured); with GAIN tied to GND keep it at 50 %. **Settings → Speech loudness** (normal / loud / extra loud, default loud) raises the average level of speech without raising its peaks. The amp's **VIN must be on 5V**: on 3V3 it's much quieter. The amp's **GAIN** pin sets the boost (floating 9 dB; to GND 12 dB; via 100 kΩ to GND 15 dB).
+- **Loudness** is capped in software at **50 % of full scale** (volume is a % of that ceiling) to protect the speaker. The app's slider stops at **70 %**, calculated as about 0.8 W into 8 Ω with the amp's default 9 dB gain (not measured); with GAIN tied to GND keep it at 50 %. **Settings → Speech loudness** (normal / loud / extra loud, default loud) raises the average level of speech without raising its peaks. The amp's **VIN on 5V** is the loudest; on 3V3 it's much quieter, but 5V has no power on battery alone. The amp's **GAIN** pin sets the boost (floating 9 dB; to GND 12 dB; via 100 kΩ to GND 15 dB).
 - **Recommended:** 100 µF across the amp's VIN–GND. Speaker current peaks can dip the supply; the app shows a warning if the glasses last restarted from a brownout.
 - Pins are defined in [`include/pins.h`](esp32-firmware/include/pins.h).
 
@@ -124,7 +127,7 @@ The glasses are a BLE GATT server named `SmartGlasses`, service `6e1a0001-4b7d-4
 | IMAGE_DATA | `…0003…` | glasses → phone | indicate | Photo in ≤ 244 B chunks, each acknowledged (slow path, used for resends) |
 | RESULT_TEXT | `…0004…` | phone → glasses | write | The spoken sentence as text (logged on the serial console) |
 | COMMAND | `…0005…` | phone → glasses | write | Capture, stop playback, volume, tone, capabilities, ping, resend/abort photo, throughput test, settings, mic monitor/test, distance read, earcon |
-| EVENT | `…0006…` | glasses → phone | notify | Button down/up, hold, recording start/stop, photo captured, **distance result**, playback started/done, underrun, **credits**, errors, capabilities, mic level |
+| EVENT | `…0006…` | glasses → phone | notify | Button down/up, hold, recording start/stop, photo captured, **distance result**, playback started/done, underrun, **credits**, errors, capabilities, mic level, **battery** (0.9.0: mV, %, low flag; every 5 min, at once when it becomes low, and on `CMD_BATTERY_READ`) |
 | AUDIO_UP | `…0007…` | glasses → phone | notify | 8-byte header (stream, flags, sequence, ADPCM state) + data: question audio (stream 1), mic test (4), **fast photo chunks** (5), throughput test (3) |
 | AUDIO_DOWN | `…0008…` | phone → glasses | write without response | Spoken answer (stream 2): 25 ms IMA ADPCM frames, sent only within the glasses' credits |
 
@@ -164,7 +167,7 @@ android-app/app/src/main/java/com/smartglasses/app/
 ├── GlassesApp.kt          process-wide wiring: link, model, speech, session, history
 ├── ai/        ModelStore (import/verify) · GemmaVision (LiteRT-LM, vision + audio) · SceneDescriber
 │              AnswerComposer (distance + safety rules) · TofCalibration · MlKitVision
-├── assistant/ AssistantSession (the one pipeline) · StateAnnouncer
+├── assistant/ AssistantSession (the one pipeline) · StateAnnouncer · BatteryMonitor + BatteryTracker
 ├── audio/     ImaAdpcm · Wav · Resampler · SpeechFramer + CreditWindow · PcmPlayer
 ├── ble/       GlassesLink · GlassesBleManager · Frames · ImageAssembler · ThroughputTest
 ├── speech/    SpeechOutput (glasses/phone/both) · GlassesSpeaker (credit-paced stream) · TtsEngine
@@ -174,20 +177,20 @@ android-app/app/src/main/java/com/smartglasses/app/
 
 esp32-firmware/
 ├── include/   pins.h · glasses_protocol.h
-├── lib/glasses_core/  ima_adpcm · crc32 · tof_filter · glasses_frames   (pure C, host-tested)
+├── lib/glasses_core/  ima_adpcm · crc32 · tof_filter · glasses_frames · battery   (pure C, host-tested)
 └── src/       main (button state machine, capture) · ble_link · camera · tof · speaker · mic
-               · console (serial test commands) · settings (NVS) · throughput
+               · console (serial test commands) · settings (NVS) · throughput · battery_adc
 ```
 
 ### Serial console (115200 baud)
 
-`p` tap · `h` 2 s hold-to-talk · `big` (one high-res photo) · `cam` (sensor model, photo size, flip / mirror) · `caps` · `tone 1000 500` · `vol 100` · `ceil 50` · `mic 3` (level meter) · `tof 10` · `set hold|tofn|tofb|micgain <v>` · `?`
+`p` tap · `h` 2 s hold-to-talk · `big` (one high-res photo) · `cam` (sensor model, photo size, flip / mirror) · `bat` (battery: pin and battery mV, %, flags) · `caps` · `tone 1000 500` · `vol 100` · `ceil 50` · `mic 3` (level meter) · `tof 10` · `set hold|tofn|tofb|micgain <v>` · `?`
 
 ---
 
 ## Testing
 
-- **Automated** (computer only): 212 Android unit tests, 39 firmware native tests and 5 Python tests. They cover the protocol bytes, ADPCM golden vectors, photo reassembly (including lost chunks and CRC), the model store state machine, the answer composer (distance rules, rounding, units, safety wording, centre rule), the JSON contract, the mic stream, history export, calibration and the scripts.
+- **Automated** (computer only): 219 Android unit tests, 42 firmware native tests and 5 Python tests. They cover the protocol bytes, ADPCM golden vectors, photo reassembly (including lost chunks and CRC), the model store state machine, the answer composer (distance rules, rounding, units, safety wording, centre rule), the JSON contract, the mic stream, history export, calibration and the scripts.
 - **On hardware:** [docs/HARDWARE_TESTS.md](docs/HARDWARE_TESTS.md) (per milestone, with expected output), [docs/TOF_TEST_PROTOCOL.md](docs/TOF_TEST_PROTOCOL.md) (distance accuracy) and [docs/STT_SPIKE.md](docs/STT_SPIKE.md) (speech recognition).
 
 ---

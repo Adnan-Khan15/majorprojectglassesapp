@@ -2,6 +2,7 @@
 // Do not edit here: edit the original, then re-run the script.
 #include "console.h"
 #include <Arduino.h>
+#include "battery_adc.h"
 #include "camera.h"
 #include "glasses_protocol.h"
 #include "button_seq.h"
@@ -33,6 +34,7 @@ static void help() {
         "  big            take one high-res photo (nothing is sent) and one VGA photo after it\n"
         "  cam [v h]      camera model, size, flip / mirror; with two 0/1 values: try vflip, hmirror (until restart)\n"
         "  caps           status of camera / ToF / speaker / mic, settings\n"
+        "  bat            battery: pin and battery voltage now, smoothed voltage, percent\n"
         "  tone [hz] [ms] speaker test tone (default 1000 500)\n"
         "  vol [0-100]    volume, % of ceiling\n"
         "  ceil [1-100]   loudness ceiling, % of full scale (default 50)\n"
@@ -127,6 +129,7 @@ static void run(char* cmd) {
     const char* c = argv[0];
     if (!strcmp(c, "?") || !strcmp(c, "list")) help();
     else if (!strcmp(c, "caps")) caps();
+    else if (!strcmp(c, "bat")) battery::printStatus();
     else if (!strcmp(c, "cam")) {
         if (argc == 3) camera::setFlip(atoi(argv[1]) != 0, atoi(argv[2]) != 0);
         camera::printStatus();

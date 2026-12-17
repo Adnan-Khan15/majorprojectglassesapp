@@ -4,8 +4,10 @@
 // which describes it and answers. Protocol: include/glasses_protocol.h and
 // lib/glasses_core/src/glasses_frames.h. Pins: include/pins.h.
 // Modules: camera, tof, speaker (I2S1), mic (I2S0 PDM), link (BLE), console
-// (serial test commands), settings (NVS), throughput (BLE spike), prox_mode (proximity beeper).
+// (serial test commands), settings (NVS), throughput (BLE spike), prox_mode (proximity beeper),
+// battery_adc (battery level from the divider on D2).
 #include <Arduino.h>
+#include "battery_adc.h"
 #include "button_seq.h"
 #include "camera.h"
 #include "console.h"
@@ -40,7 +42,8 @@ static void sendCaps() {
     c.fw_major = FW_MAJOR; c.fw_minor = FW_MINOR; c.fw_patch = FW_PATCH;
     c.features = (camera::ok() ? FEAT_CAMERA : 0) | (tof::ok() ? FEAT_TOF : 0) | (speaker::ok() ? FEAT_SPEAKER : 0) |
                  (mic::ok() ? FEAT_MIC : 0) | (psramFound() ? FEAT_PSRAM : 0) | FEAT_IMG_NOTIFY | (speaker::ok() ? FEAT_SPEECH_STREAM : 0) | (mic::ok() ? FEAT_HOLD_TO_TALK : 0) |
-                 FEAT_PROXIMITY | (mic::ok() ? FEAT_PROX_VOICE : 0) | (camera::hiresAvailable() ? FEAT_HIRES : 0) | FEAT_MENU;
+                 FEAT_PROXIMITY | (mic::ok() ? FEAT_PROX_VOICE : 0) | (camera::hiresAvailable() ? FEAT_HIRES : 0) | FEAT_MENU |
+                 FEAT_BATTERY;
     c.audio_rate = speaker::SAMPLE_RATE;
     c.samples_per_frame = mic::BLOCK_SAMPLES;
     c.codec = AUDIO_CODEC_ADPCM;
@@ -543,6 +546,7 @@ static void handleCommand(const uint8_t* c, size_t n) {
         case CMD_EARCON:
             if (n >= 2 && c[1] <= 3 && !mic::recording()) speaker::earcon((speaker::Earcon)c[1]);
             break;
+        case CMD_BATTERY_READ: battery::report(); break;
         default:
             sendError(ERR_BAD_COMMAND, "unknown command");
     }
@@ -568,6 +572,7 @@ void setup() {
     for (int pin : UNUSED_PULLDOWN_PINS) pinMode(pin, INPUT_PULLDOWN);
     pinMode(PIN_LED, OUTPUT);
     digitalWrite(PIN_LED, LED_OFF);
+    battery::begin();  // before anything plays: speaker current would pull the first reading down
 
     Serial.println(camera::begin() ? "[CAM] camera OK" : "[CAM] !! camera FAILED - captures disabled");
     tof::begin();     // logs its own result; captures work without it (no distance)
@@ -595,6 +600,7 @@ void loop() {
         default: break;
     }
     pollMenu(gesture);
+    battery::poll();
     if (answerMicOn && !prox::listening()) closeAnswerMic(3);  // mode switched off by the app or the console
     uint8_t cmd[24];
     if (size_t n = ble::pollCommand(cmd, sizeof cmd)) handleCommand(cmd, n);

@@ -55,7 +55,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.smartglasses.app.ai.AnswerComposer
 import com.smartglasses.app.ai.ComposeSettings
 import com.smartglasses.app.ai.ModelState
+import android.os.SystemClock
 import com.smartglasses.app.assistant.AssistantRun
+import com.smartglasses.app.assistant.BatteryStatus
 import com.smartglasses.app.assistant.Mode
 import com.smartglasses.app.assistant.RunTiming
 import com.smartglasses.app.assistant.Source
@@ -75,12 +77,13 @@ fun HomeScreen(onOpenSettings: () -> Unit, vm: AssistantViewModel = viewModel())
     val model by app.describer.state.collectAsStateWithLifecycle()
     val speakOn by app.settings.speakOn.state.collectAsStateWithLifecycle()
     val run by app.session.run.collectAsStateWithLifecycle()
+    val battery by app.battery.status.collectAsStateWithLifecycle()
     var detail by remember { mutableStateOf<Detail?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(vm::describePhoto) }
 
     val connected = link is LinkState.Connected
     val glassesValue = when (val l = link) {
-        is LinkState.Connected -> "Connected"
+        is LinkState.Connected -> battery?.percent?.let { "Connected · battery $it %" + if (battery?.low == true) " (low)" else "" } ?: "Connected"
         LinkState.BluetoothOff -> "Bluetooth is off"
         LinkState.Scanning -> "Looking…"
         is LinkState.Connecting -> "Connecting…"
@@ -109,7 +112,7 @@ fun HomeScreen(onOpenSettings: () -> Unit, vm: AssistantViewModel = viewModel())
         CriticalAlertCard()
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             StatusChip(Icons.Outlined.Bluetooth, "Glasses", glassesValue,
-                if (connected) Health.OK else if (link is LinkState.Reconnecting || link == LinkState.BluetoothOff) Health.BAD else Health.BUSY
+                if (connected) (if (battery?.low == true) Health.BUSY else Health.OK) else if (link is LinkState.Reconnecting || link == LinkState.BluetoothOff) Health.BAD else Health.BUSY
             ) { detail = Detail.GLASSES }
             StatusChip(Icons.Outlined.AutoAwesome, "AI model", modelValue,
                 when (model) { is ModelState.Ready -> Health.OK; ModelState.Loading -> Health.BUSY; else -> Health.BAD }
@@ -152,6 +155,7 @@ fun HomeScreen(onOpenSettings: () -> Unit, vm: AssistantViewModel = viewModel())
                                 Text("Firmware ${c.firmware}, protocol v${c.protocol}")
                                 Text("Camera ${yes(c.hasCamera)} · distance sensor ${yes(c.hasTof)} · speaker ${yes(c.hasSpeaker)} · mic ${yes(c.hasMic)}")
                                 Text("Volume ${c.volume} % of a ${c.ceiling} % ceiling · hold ${c.holdMs} ms")
+                                if (c.hasBattery) Text(batteryDetail(battery))
                                 if (c.brownoutReset) Text("The glasses last restarted because of a power dip (brownout). Lower the volume ceiling or add the 100 µF capacitor.", color = StatusColors.bad)
                             }
                             if (link is LinkState.Reconnecting) Text("Make sure the glasses are on and nothing else (e.g. nRF Connect) is connected to them.")
@@ -176,6 +180,15 @@ fun HomeScreen(onOpenSettings: () -> Unit, vm: AssistantViewModel = viewModel())
 }
 
 private fun yes(b: Boolean) = if (b) "OK" else "missing"
+
+private fun batteryDetail(b: BatteryStatus?): String {
+    if (b == null) return "Battery: waiting for the first reading."
+    val pct = b.percent ?: return "Battery: no plausible reading (is the divider on D2 connected?)."
+    val volts = b.millivolts?.let { " (%.2f V)".format(it / 1000.0) } ?: ""
+    val min = (SystemClock.elapsedRealtime() - b.atMs) / 60_000
+    val ago = if (min < 1) "just now" else "$min min ago"
+    return "Battery $pct %$volts${if (b.low) ", low" else ""} · updated $ago (the glasses report every 5 minutes)"
+}
 
 @Composable
 private fun ResultCard(run: AssistantRun, onRetry: () -> Unit, onReplay: () -> Unit, onStop: () -> Unit) {

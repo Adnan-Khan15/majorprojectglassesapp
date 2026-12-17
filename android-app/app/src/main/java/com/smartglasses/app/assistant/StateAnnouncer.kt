@@ -17,8 +17,9 @@ import kotlinx.coroutines.launch
 
 /**
  * Speaks state changes for a blind wearer (Settings → Announce status): glasses
- * connected / disconnected, AI ready. Uses the same speech route as answers, so
- * with the glasses disconnected it falls back to the phone.
+ * disconnected, AI ready. Uses the same speech route as answers, so with the glasses
+ * disconnected it falls back to the phone. "Glasses connected" is said by
+ * [BatteryMonitor], in one sentence with the battery level.
  */
 class StateAnnouncer(
     private val scope: CoroutineScope,
@@ -37,9 +38,7 @@ class StateAnnouncer(
         scope.launch {
             var wasConnected = false
             link.state.map { it is LinkState.Connected }.distinctUntilChanged().collect { connected ->
-                if (connected != wasConnected && settings.announceStates.value) {
-                    say(if (connected) Phrases.CONNECTED else Phrases.DISCONNECTED)
-                }
+                if (wasConnected && !connected && settings.announceStates.value) say(Phrases.DISCONNECTED)
                 wasConnected = connected
             }
         }

@@ -33,4 +33,6 @@ object GlassesProtocol {
     /** Firmware 0.8.0+: one high-res photo on request, and the language menu. */
     const val FEAT_HIRES = Frames.FEAT_HIRES
     const val FEAT_MENU = Frames.FEAT_MENU
+    /** Firmware 0.9.0+: battery level (EVT_BATTERY, CMD_BATTERY_READ). */
+    const val FEAT_BATTERY = Frames.FEAT_BATTERY
 }

@@ -459,7 +459,7 @@ The full list is in [`TOF_TEST_PROTOCOL.md`](TOF_TEST_PROTOCOL.md), "Proximity m
 ### v0.8.1 fixes (implemented, awaiting hardware verification)
 **Mirrored photos**
 - The firmware set vflip 1 and hmirror 1 on every sensor since v0.3. In the camera driver the OV3660's native image is flipped vertically compared with the OV2640's, so on an OV3660 that setting gives a mirrored image (the phone's 90° turn makes it left-right). An OV2640 only gets turned.
-- **The tester's sensor model isn't confirmed.** That it is an OV3660 is an inference from the symptom and the driver source. The `[CAM] sensor …` boot line settles it.
+- **The tester's sensor model isn't confirmed.** That it is an OV3660 is an inference from the symptom and the driver source. The `[CAM] sensor …` boot line settles it. *Update 2026-12-17: the tester reports the camera is an OV3660; the boot line has not been seen yet.*
 - The driver source shows that neither sensor loses the flips when the size changes, and nothing re-initialises it, so the high-res code is not the cause. If the inference is right, photos were mirrored in older versions too, and left / right in earlier answers was swapped.
 - Now `camera_flip.h` has one setting per model (OV3660: 0, 1; OV2640: 1, 1), and `setSize()` sets it again after every size change. The phone only turns the photo. An OV5640 is untested.
 - Serial `cam` prints model, size and the flips read back from the sensor; `cam <vflip> <hmirror>` tries another setting until the next restart.
@@ -491,3 +491,31 @@ The full list is in [`TOF_TEST_PROTOCOL.md`](TOF_TEST_PROTOCOL.md), "Proximity m
 - Checked and not the cause: `hold()` does get released; no code forces English or en-IN on normal questions; the check that falls back to English doesn't depend on proximity; the prompt's question was already in the chosen language. In 0.8.0 there was only one voice engine, so engines couldn't stop each other. Speaking on the phone could throw out a sentence still being rendered, so it is now rendered again.
 - **What isn't proven:** the first two were reproduced in tests or read from the code, not seen in a log from the tester's phone. An answer in the wrong *language* on a normal tap or question could not be reproduced. If it happens again, History and the latency log show whether the AI's Hindi was rejected (`lang_fallback`).
 - Tests: `ProximityLanguageTest` (a board that behaves like `speaker.cpp`), `ProximityTest`.
+
+## 12. Battery level (branch `tanish`, app 0.9.0, firmware 0.9.0)
+
+**Status: implemented, awaiting hardware verification.** Nothing below has been measured on the glasses.
+
+### What it does
+- When the glasses connect, one sentence: "Glasses connected. Battery 76 percent." (Settings → Announce status; with it off, only a low battery is said.)
+- When the battery drops below 10 %: "Battery low, N percent. Please charge the glasses." once, on the glasses' speaker (or the phone, per Speak on). It is said again only after the battery has gone back above 13 % and dropped again.
+- Home's Glasses chip shows "Connected · battery N %" (amber when low); its details show %, volts and when it was last updated. The glasses report every 5 minutes; these updates are never spoken.
+
+### How it's built
+| What | Where | Tests |
+|---|---|---|
+| Wiring: Bat+ → 100 kΩ → D2 (GPIO3) → 100 kΩ → GND; D2 removed from the unused-pin pull-downs | `pins.h` | |
+| Percent (Li-Po curve, 4.20 V = 100 %, 3.69 V = 10 %, 3.27 V = 0 %, 5 % steps, interpolated), EMA smoothing, low latch 10 % / 13 %, report bytes; implausible readings (< 2.5 V or > 4.5 V at the battery) = unknown | `lib/glasses_core/src/battery.c` | `test_core.cpp` (3 tests) |
+| Measuring: 16 `analogReadMilliVolts` (first discarded), 11 dB attenuation, every 30 s, skipped while the speaker plays or the mic records; report every 5 min while connected, at once when it becomes low, and on request | `src/battery_adc.cpp` | |
+| Protocol (still v2, capability-flagged): `CMD_BATTERY_READ` 0x17, `EVT_BATTERY` 0x17 (u16 mV, u8 %, u8 flags: 1 = low, 2 = unknown), `FEAT_BATTERY` 0x1000 | `glasses_frames.h` and `Frames.kt` | `test_core.cpp`, `FramesTest` |
+| What is spoken | `assistant/BatteryTracker` (pure) | `BatteryTrackerTest` |
+| Asking once per connection, the connect sentence (waits up to 4 s for the capabilities and 3 s for the reading), the warning, the Home chip | `assistant/BatteryMonitor`, `StateAnnouncer` (now only "disconnected" and "AI ready"), `HomeScreen` | |
+| Wording in three languages: `BATTERY`, `BATTERY_LOW` | `lang/Phrases.kt`, `docs/PHRASES_REVIEW.md` | `PhrasesTest` |
+| Serial `bat`: pin mV, battery mV, smoothed mV, %, flags | `src/console.cpp` | |
+
+### Known limits
+- The curve is a typical Li-Po resting curve, not measured on this cell. Under load (speaker, camera, radio) the voltage sags, so the percentage can read low while busy; that is why readings are skipped while the speaker or mic is active and smoothed.
+- The ESP32-S3 ADC is not exact. The divider's 50 kΩ source impedance may add error. Check `bat` against a multimeter (test 9.0.1); if it is consistently off, a fixed correction can be added.
+- While on USB the battery is charging, so the level reads higher than at rest.
+- 0.8.x firmware has no `FEAT_BATTERY`: the app then says only "Glasses connected." as before.
+- The Hindi and Marathi wording has not been checked by a native speaker.

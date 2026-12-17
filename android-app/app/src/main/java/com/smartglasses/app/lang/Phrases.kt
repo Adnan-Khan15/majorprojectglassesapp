@@ -29,6 +29,11 @@ object Phrases {
     val DISCONNECTED = p("disconnected", "Glasses disconnected.", "चश्मे का कनेक्शन टूट गया।", "चष्म्याचं कनेक्शन तुटलं.")
     val AI_READY = p("ai_ready", "AI ready.", "एआई तैयार है।", "एआय तयार आहे.")
 
+    // ---- battery (glasses) ----
+    val BATTERY = p("battery", "Battery {0} percent.", "बैटरी {0} प्रतिशत।", "बॅटरी {0} टक्के.")
+    val BATTERY_LOW = p("battery_low", "Battery low, {0} percent. Please charge the glasses.",
+        "बैटरी कम है, {0} प्रतिशत। चश्मा चार्ज कीजिए।", "बॅटरी कमी आहे, {0} टक्के. चष्मा चार्ज करा.")
+
     // ---- proximity ----
     val PROX_ON = p("prox_on", "Proximity on.", "नज़दीकी चेतावनी चालू।", "जवळच्या वस्तूंची सूचना चालू.")
     val PROX_OFF = p("prox_off", "Proximity off.", "नज़दीकी चेतावनी बंद।", "जवळच्या वस्तूंची सूचना बंद.")

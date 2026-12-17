@@ -6,6 +6,7 @@ import com.smartglasses.app.ai.ModelStore
 import com.smartglasses.app.ai.PrefsVerifiedCache
 import com.smartglasses.app.ai.SceneDescriber
 import com.smartglasses.app.assistant.AssistantSession
+import com.smartglasses.app.assistant.BatteryMonitor
 import com.smartglasses.app.assistant.LanguageMenu
 import com.smartglasses.app.assistant.ProximityMonitor
 import com.smartglasses.app.assistant.StateAnnouncer
@@ -59,6 +60,8 @@ class GlassesApp : Application() {
     /** Proximity beeper: mirrors the glasses' state, critical alerts (card, vibration, TalkBack, prompt). */
     val proximity by lazy { ProximityMonitor(this, appScope, link, session, speech, settings, history, describer, androidStt, languages) }
     private val announcer by lazy { StateAnnouncer(appScope, link, describer, speech, settings, languages) }
+    /** The glasses' battery (firmware 0.9.0+): shown on Home, said on connecting and when it runs low. */
+    val battery by lazy { BatteryMonitor(appScope, link, speech, settings, languages) }
     /** Hold-to-talk audio, yes / no answers, the language answer and Diagnostics mic tests from the glasses' microphone. */
     val glassesMic by lazy { GlassesMicReceiver(link, appScope, session::glassesQuestionStarted, session::glassesQuestionAudio, proximity::onAnswerAudio, languageMenu::onAudio) }
 
@@ -79,6 +82,7 @@ class GlassesApp : Application() {
         history.load()
         appScope.launch { session.completed.collect { history.add(it) } }
         announcer.start()
+        battery.start()
         proximity.start()
     }
 }

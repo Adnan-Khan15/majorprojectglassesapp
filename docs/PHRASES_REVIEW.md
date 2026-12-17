@@ -9,6 +9,8 @@ These are spoken aloud to someone who can't see the screen, so they should sound
 | connected | Glasses connected. | चश्मा जुड़ गया। | चष्मा जोडला गेला. | |
 | disconnected | Glasses disconnected. | चश्मे का कनेक्शन टूट गया। | चष्म्याचं कनेक्शन तुटलं. | |
 | ai_ready | AI ready. | एआई तैयार है। | एआय तयार आहे. | |
+| battery | Battery {0} percent. | बैटरी {0} प्रतिशत। | बॅटरी {0} टक्के. | |
+| battery_low | Battery low, {0} percent. Please charge the glasses. | बैटरी कम है, {0} प्रतिशत। चश्मा चार्ज कीजिए। | बॅटरी कमी आहे, {0} टक्के. चष्मा चार्ज करा. | |
 | prox_on | Proximity on. | नज़दीकी चेतावनी चालू। | जवळच्या वस्तूंची सूचना चालू. | |
 | prox_off | Proximity off. | नज़दीकी चेतावनी बंद। | जवळच्या वस्तूंची सूचना बंद. | |
 | critical_prompt | Something very close. Want to know what it is? | कुछ बहुत पास है। जानना है कि वह क्या है? | काहीतरी खूप जवळ आहे. ते काय आहे हे जाणून घ्यायचं आहे का? | |

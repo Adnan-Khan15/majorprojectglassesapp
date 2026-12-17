@@ -36,7 +36,14 @@ cd esp32-firmware && pio test -e native # host tests of lib/glasses_core (ADPCM,
 | Speaker (MAX98357A, I2S1 TX) | BCLK GPIO5 (D4), LRC GPIO6 (D5), DOUT GPIO4 (D3) |
 | Mic (onboard PDM, I2S0 RX) | CLK GPIO42, DATA GPIO41 |
 | ToF (VL53L0X, I2C) | SDA GPIO9 (D10), SCL GPIO7 (D8) |
-| Camera | onboard, pin map in `esp32-firmware/reference/hardware_bringup.ino` |
+| Camera | onboard, pin map in `esp32-firmware/reference/hardware_bringup.ino`; the tester's sensor is an **OV3660** |
+| Battery level (ADC) | D2 / GPIO3, Bat+ → 100k → D2 → 100k → GND (×2 divider); no internal pull |
+
+Tester's build (2026-12-17): 3.7 V 300 mAh Li-Po; 8 Ω 1 W speaker; MAX98357A **VIN on 3V3, GAIN on 3V3** (6 dB per the datasheet). Loudness figures in the docs assume 5V / 9 dB, so they overstate this build.
+
+## Battery (0.9.0)
+- Percent and the low latch are decided in pure C `lib/glasses_core/src/battery.c` (Li-Po curve, EMA, low below 10 %, cleared at 13 %), host-tested; `src/battery_adc.cpp` measures every 30 s, only while the speaker and mic are idle, and sends `EVT_BATTERY` every 5 min, at once when it becomes low, and on `CMD_BATTERY_READ`.
+- Phone: `assistant/BatteryTracker` (pure, tested) decides what is spoken: "Glasses connected. Battery N percent." once per connection (with Announce status), and the low warning once per drop (always). Routine reports only update the Home chip; nothing is spoken.
 
 ## Where things live (Phase 3)
 - Spoken text is built ONLY in `ai/AnswerComposer` (descriptions, answers, distance + safety rules) and `reading/ReadingComposer` (printed text). All fixed wording is in `lang/Phrases.kt`, in three languages; after changing a phrase run `UPDATE_PHRASES=1 ./gradlew testOfflineDebugUnitTest --tests '*PhrasesTest*'` to rewrite `docs/PHRASES_REVIEW.md`. Never let model output reach speech unfiltered.

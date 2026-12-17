@@ -261,3 +261,21 @@ Serial console: `big` takes one high-res and then one VGA photo (nothing is sent
 | 8.1.9 | Proximity on, in English, Hindi and Marathi: tap, hold-to-ask | Same language, same voice and on the glasses, as with proximity off | not measured |
 | 8.1.10 | Critical prompt answered with "yes", "हाँ" and "हो", each in its language, 5 times; then "no", "नहीं", "नको" | Photo and description after a yes, `IGNORED (said no)` after a no. Report successes and what was heard (History) | not measured |
 | 8.1.11 | Say yes to a prompt while an answer is being worked out; then tap again | Both descriptions come from the glasses, not the phone; beeps continue afterwards | not measured |
+
+## v0.9.0: battery level (firmware 0.9.0, app 0.9.0)
+
+**Status: implemented, awaiting hardware verification.** Wiring: Bat+ → 100 kΩ → D2 → 100 kΩ → GND. Run on battery with USB unplugged unless a step says otherwise (on USB the cell is charging and reads high).
+
+| # | Step | Pass criterion | Result |
+|---|---|---|---|
+| 9.0.1 | Serial `bat` (on USB), and a multimeter across the battery at the same time | `battery` mV within ±50 mV of the multimeter; pin mV about half of it. Report both numbers | not measured |
+| 9.0.2 | Boot log | `[BAT]` line with a plausible voltage and percent; no "unknown" | not measured |
+| 9.0.3 | Unplug USB, switch the glasses on, open the app | Within a few seconds: "Glasses connected. Battery N percent." on the glasses' speaker. Home shows "Connected · battery N %" | not measured |
+| 9.0.4 | Settings → Announce status off; reconnect (switch the glasses off and on) | Nothing is said (battery above 10 %); Home still shows the percentage | not measured |
+| 9.0.5 | Leave connected for 15 minutes; open the Glasses details | "updated … min ago" never goes above 5; nothing is spoken by the updates; Bluetooth log shows a `Battery:` line about every 5 minutes | not measured |
+| 9.0.6 | Use the glasses until the battery is low (or test with a bench supply, see below) | Below 10 %: "Battery low, N percent. Please charge the glasses." once; not again while it stays low; chip shown amber | not measured |
+| 9.0.7 | Connect while the battery is already below 10 % | The connect sentence says the battery is low (also with Announce status off) | not measured |
+| 9.0.8 | Regression: tap, hold-to-ask, triple tap, critical "yes" | As in 0.8.1; a tap is not slowed down | not measured |
+| 9.0.9 | Report the time from full to the low warning with normal use | Report | not measured |
+
+Bench supply instead of the cell (optional, with care): set 3.85 V → about 55 %; lower to 3.65 V and wait a minute or two (the reading is smoothed and taken every 30 s) → the low warning once.

@@ -80,6 +80,14 @@ object Frames {
     const val CMD_MENU = 0x15
     /** u8 seconds (1-8): open the mic once the glasses' speaker is silent. */
     const val CMD_MENU_LISTEN = 0x16
+    /** -: the glasses answer with EVT_BATTERY. Asked once per connection; after that they report by themselves. */
+    const val CMD_BATTERY_READ = 0x17
+    const val EVT_BATTERY = 0x17
+    /** battery.h: below 10 %, with hysteresis (not low again until 13 %). */
+    const val BAT_FLAG_LOW = 0x01
+    /** No plausible voltage (no battery, divider not connected). */
+    const val BAT_FLAG_UNKNOWN = 0x02
+    const val BAT_PCT_UNKNOWN = 0xFF
     const val MENU_PHASE_OPEN = 0
     const val MENU_PHASE_TAPS = 1
     const val MENU_PHASE_ENDED = 2
@@ -119,6 +127,7 @@ object Frames {
     const val FEAT_PROX_VOICE = 0x200
     const val FEAT_HIRES = 0x400
     const val FEAT_MENU = 0x800
+    const val FEAT_BATTERY = 0x1000
 
     private fun le(size: Int): ByteBuffer = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
     private fun le(b: ByteArray): ByteBuffer = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN)
@@ -217,6 +226,8 @@ object Frames {
         val hasHires get() = features and FEAT_HIRES != 0
         /** Firmware 0.8.0+: [CMD_MENU]. */
         val hasMenu get() = features and FEAT_MENU != 0
+        /** Firmware 0.9.0+: battery level ([CMD_BATTERY_READ], [GlassesEvent.Battery]). */
+        val hasBattery get() = features and FEAT_BATTERY != 0
         val brownoutReset get() = resetReason == 9
     }
 
@@ -271,6 +282,11 @@ object Frames {
                 0x14 -> GlassesEvent.TofFault(ms, u8() == 1, u16(), u16())
                 0x15 -> GlassesEvent.ProxZone(ms, u8(), u16(), bb.short.toInt())
                 0x16 -> GlassesEvent.Menu(ms, u8(), u8())
+                EVT_BATTERY -> {
+                    val mv = u16(); val pct = u8(); val flags = u8()
+                    val unknown = flags and BAT_FLAG_UNKNOWN != 0 || pct > 100
+                    GlassesEvent.Battery(ms, if (unknown) null else pct, if (unknown) null else mv, !unknown && flags and BAT_FLAG_LOW != 0)
+                }
                 else -> GlassesEvent.Unknown(ms, type)
             }
         } catch (e: java.nio.BufferUnderflowException) {
@@ -380,5 +396,7 @@ sealed interface GlassesEvent {
     data class ProxZone(override val boardMs: Long, val zone: Int, val distanceMm: Int, val closingMmS: Int) : GlassesEvent
     /** Language menu: [phase] = Frames.MENU_PHASE_*; [value] = number of taps, or why it ended. */
     data class Menu(override val boardMs: Long, val phase: Int, val value: Int) : GlassesEvent
+    /** Battery level; [percent] and [millivolts] null = unknown (no battery, divider not connected). [low]: below 10 %. */
+    data class Battery(override val boardMs: Long, val percent: Int?, val millivolts: Int?, val low: Boolean) : GlassesEvent
     data class Unknown(override val boardMs: Long, val type: Int) : GlassesEvent
 }

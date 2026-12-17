@@ -86,6 +86,8 @@ enum {
     EVT_PROX_ZONE = 0x15,        // u8 zone (0 clear .. 4 critical), u16 filtered mm (8190 = no target), i16 closing speed mm/s
     // Language menu (FEAT_MENU):
     EVT_MENU = 0x16,             // u8 phase (MENU_PHASE_*), u8 value
+    // Battery (FEAT_BATTERY): every 5 min while connected, at once when it becomes low, and after CMD_BATTERY_READ.
+    EVT_BATTERY = 0x17,          // u16 battery mV (0 = unknown), u8 percent (0xFF = unknown), u8 flags (BAT_FLAG_* in battery.h)
 };
 #define PROX_SRC_BOOT 0
 #define PROX_SRC_TRIPLE_TAP 1
@@ -143,6 +145,8 @@ enum {
     // Language menu (FEAT_MENU):
     CMD_MENU = 0x15,             // u8 on, u8 timeout_s (1-120). Answered with EVT_MENU
     CMD_MENU_LISTEN = 0x16,      // u8 seconds (1-8): open the mic once the speaker is silent (STREAM_MENU)
+    // Battery (FEAT_BATTERY):
+    CMD_BATTERY_READ = 0x17,     // -: answered with EVT_BATTERY (the phone asks once per connection)
 };
 enum {
     PARAM_HOLD_MS = 1, PARAM_TOF_SAMPLES = 2, PARAM_MIC_GAIN_X10 = 3, PARAM_CEILING = 4,
@@ -178,6 +182,7 @@ typedef struct {
 #define FEAT_PROX_VOICE 0x200    // critical prompt listens for yes / no: STREAM_PROX_ANSWER, CMD_PROX_ASKED / CMD_PROX_ANSWER
 #define FEAT_HIRES 0x400         // CMD_CAPTURE_HIRES
 #define FEAT_MENU 0x800          // CMD_MENU / CMD_MENU_LISTEN, EVT_MENU, STREAM_MENU
+#define FEAT_BATTERY 0x1000      // CMD_BATTERY_READ, EVT_BATTERY
 #define TOF_TYPE_NONE 0
 #define TOF_TYPE_VL53L0X 1
 typedef struct {
