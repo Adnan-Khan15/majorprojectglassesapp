@@ -5,12 +5,12 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -72,10 +72,10 @@ fun PhoneMicButton(enabled: Boolean, modifier: Modifier = Modifier) {
     }
     Box(
         modifier.fillMaxWidth().heightIn(min = 64.dp)
-            .background(
-                if (recording) StatusColors.busy.copy(alpha = 0.3f) else MaterialTheme.colorScheme.primaryContainer,
-                RoundedCornerShape(16.dp),
-            )
+            .pressScale(recording)
+            .background(Neon.inkHigh, Hud.action)
+            .background(if (recording) StatusColors.busy.copy(alpha = 0.22f) else Neon.pink.copy(alpha = if (enabled) 0.14f else 0.05f), Hud.action)
+            .border(if (recording) 2.dp else 1.dp, if (recording) StatusColors.busy else Neon.pink.copy(alpha = if (enabled) 0.8f else 0.35f), Hud.action)
             .semantics { role = Role.Button; contentDescription = label }
             .pointerInput(enabled, granted) {
                 detectTapGestures(

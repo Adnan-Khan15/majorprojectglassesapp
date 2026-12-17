@@ -19,11 +19,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -79,11 +77,11 @@ fun HistoryScreen() {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Spacer(Modifier.size(12.dp))
-            Text("History", style = MaterialTheme.typography.headlineMedium)
+            ScreenTitle("History", "इतिहास")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
                 val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
-                OutlinedButton(onClick = { exportJson.launch("glasses-history-$stamp.json") }, enabled = items.isNotEmpty()) { Text("Export JSON") }
-                OutlinedButton(onClick = { exportCsv.launch("glasses-history-$stamp.csv") }, enabled = items.isNotEmpty()) { Text("Export CSV") }
+                OutlinedButton(shape = Hud.button, onClick = { exportJson.launch("glasses-history-$stamp.json") }, enabled = items.isNotEmpty()) { Text("Export JSON") }
+                OutlinedButton(shape = Hud.button, onClick = { exportCsv.launch("glasses-history-$stamp.csv") }, enabled = items.isNotEmpty()) { Text("Export CSV") }
                 TextButton(onClick = { confirmClear = true }, enabled = items.isNotEmpty()) { Text("Clear") }
             }
             if (items.isEmpty()) Text("Nothing yet. Every description and answer appears here.", style = MaterialTheme.typography.bodyLarge)
@@ -105,13 +103,13 @@ private val TIME = SimpleDateFormat("d MMM, HH:mm:ss", Locale.getDefault())
 @Composable
 private fun Thumb(h: HistoryItem, size: Int) {
     val bmp = remember(h.thumbnail) { h.thumbnail?.let { BitmapFactory.decodeFile(it.path) } }
-    if (bmp != null) Image(bmp.asImageBitmap(), "Photo", Modifier.size(size.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
+    if (bmp != null) Image(bmp.asImageBitmap(), "Photo", Modifier.size(size.dp).clip(Hud.photo), contentScale = ContentScale.Crop)
 }
 
 @Composable
 private fun HistoryRow(h: HistoryItem, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 72.dp).clip(RoundedCornerShape(12.dp))
+        Modifier.fillMaxWidth().heightIn(min = 72.dp).hudPanel(Hud.chip, brackets = false).clip(Hud.chip)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics(mergeDescendants = true) { contentDescription = "${TIME.format(Date(h.startedAtMs))}. ${h.readKind?.let { "Read, ${kindName(it)}. " } ?: ""}${h.heard?.let { "You asked $it. " } ?: ""}${h.answer ?: h.error ?: h.outcome}" }
             .padding(8.dp),
@@ -126,7 +124,6 @@ private fun HistoryRow(h: HistoryItem, onClick: () -> Unit) {
                 color = if (h.outcome == "ok") MaterialTheme.colorScheme.onSurface else StatusColors.bad)
         }
     }
-    HorizontalDivider()
 }
 
 @Composable
@@ -166,7 +163,7 @@ private fun HistoryDetail(h: HistoryItem, onBack: () -> Unit, onDelete: () -> Un
         h.modelRaw?.takeIf { it.isNotBlank() }?.let {
             Section("Raw model reply") { Text(it, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
         }
-        OutlinedButton(onClick = onDelete) { Text("Delete this item") }
+        OutlinedButton(shape = Hud.button, onClick = onDelete) { Text("Delete this item") }
     }
 }
 

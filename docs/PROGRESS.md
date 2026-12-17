@@ -520,6 +520,16 @@ The full list is in [`TOF_TEST_PROTOCOL.md`](TOF_TEST_PROTOCOL.md), "Proximity m
 - 0.8.x firmware has no `FEAT_BATTERY`: the app then says only "Glasses connected." as before.
 - The Hindi and Marathi wording has not been checked by a native speaker.
 
+### App UI: Neo-Tokyo night HUD (2026-12-17)
+The tester asked for a "modern and futuristic neo tokyo cyberpunk" look, UI only. All of it is visual:
+one dark scheme (night ground, neon cyan primary, pink accents), Chakra Petch (bundled, SIL OFL) for titles,
+labels and buttons, chamfered HUD panels with corner brackets for every section, chip and button, a press
+scale on the main actions, and a Marathi / Hindi tag beside each screen title (hidden from TalkBack).
+No text, content description, role or behaviour changed (checked by diffing every string literal in `ui/`).
+Design record: `DESIGN.md`; product facts: `PRODUCT.md`. Checked on the Samsung (screenshots of Home,
+History, Settings, Diagnostics); 222/222 unit tests, lint 0 errors. The end-to-end smoke run against the
+restyled app is still to do (the phone was in use).
+
 ### v0.9.1: charging, robustness (implemented, awaiting hardware verification)
 **What the tester saw (2026-12-17, app log):** 31 % (3774 mV) on connecting, then 78 % (4005 mV) at the next report, right after the charger went in; then 95 % (4151 mV), 93 % (4136 mV), 91 % (4120 mV) at 5-minute steps.
 - The 78 % was the charger's voltage read through the resting-voltage curve. On a charger the cell's terminal voltage is lifted by the charge current, so the curve says nothing; that is a fault in 0.9.0's design, not in the measurement.

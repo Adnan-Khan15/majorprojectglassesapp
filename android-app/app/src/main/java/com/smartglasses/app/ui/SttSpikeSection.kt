@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -59,7 +58,7 @@ fun SttSpikeSection() {
         Text("Speech-recognition spike: $clips clips in ${spike.dir.path}", style = MaterialTheme.typography.bodyMedium)
         Box(
             Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                .background(if (recording) StatusColors.busy.copy(alpha = 0.3f) else MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(12.dp))
+                .background(if (recording) StatusColors.busy.copy(alpha = 0.3f) else MaterialTheme.colorScheme.secondaryContainer, Hud.chip)
                 .semantics { role = Role.Button; contentDescription = "Hold to record a spike clip" }
                 .pointerInput(granted) {
                     detectTapGestures(onPress = {
@@ -81,7 +80,7 @@ fun SttSpikeSection() {
                 .padding(12.dp),
             contentAlignment = Alignment.Center,
         ) { Text(if (recording) "Recording… release to save" else "Hold to record clip") }
-        OutlinedButton(enabled = !running && clips > 0, onClick = {
+        OutlinedButton(shape = Hud.button, enabled = !running && clips > 0, onClick = {
             running = true
             scope.launch {
                 status = try {

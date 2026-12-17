@@ -46,6 +46,10 @@ Tester's build (2026-12-17): 3.7 V 300 mAh Li-Po; 8 Ω 1 W speaker; MAX98357A **
 - **Charging (0.9.1):** a USB host (`HWCDC::isPlugged`) or a confirmed voltage jump means charging: then no percent is reported (`BAT_FLAG_CHARGING`), never "low". A charger's voltage must never be read as a level.
 - Phone: `assistant/BatteryTracker` (pure, tested) decides what is spoken: "Glasses connected. Battery N percent." once per connection (with Announce status), and the low warning once per drop (always). Routine reports only update the Home chip; nothing is spoken.
 
+## App look
+- Neo-Tokyo night HUD, recorded in `DESIGN.md`: tokens in `ui/Theme.kt`, HUD plate and furniture in `ui/Components.kt`. Use `Section` / `hudPanel()` / `Hud.*` shapes rather than new shapes or colours.
+- A restyle never changes wording, content descriptions or order: TalkBack and `scripts/e2e_smoke.py` depend on them.
+
 ## Where things live (Phase 3)
 - Spoken text is built ONLY in `ai/AnswerComposer` (descriptions, answers, distance + safety rules) and `reading/ReadingComposer` (printed text). All fixed wording is in `lang/Phrases.kt`, in three languages; after changing a phrase run `UPDATE_PHRASES=1 ./gradlew testOfflineDebugUnitTest --tests '*PhrasesTest*'` to rewrite `docs/PHRASES_REVIEW.md`. Never let model output reach speech unfiltered.
 - One pipeline: `assistant/AssistantSession` (tap, glasses question, phone-mic question). Speech goes out through `speech/SpeechOutput`.
